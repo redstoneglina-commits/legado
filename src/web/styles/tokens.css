@@ -1,0 +1,58 @@
+:root {
+  /* Paleta institucional inspirada no kit Lina (azul-petróleo, laranja queimado, marrom e bege) */
+  --color-teal: #0e5a6a;
+  --color-teal-dark: #093f4a;
+  --color-teal-soft: #e6f2f4;
+
+  --color-burnt-orange: #b84a14;
+  --color-burnt-orange-dark: #8f380d;
+  --color-burnt-orange-soft: #fdf0e8;
+
+  --color-brown: #4a3528;
+  --color-brown-muted: #5c4638;
+
+  --color-beige-bg: #faf6f0;
+  --color-beige-surface: #f2eae0;
+  --color-border: #ddd0c0;
+  --color-surface: #ffffff;
+
+  --color-text-primary: #2b211a;
+  --color-text-secondary: #5c4638;
+  --color-text-inverse: #ffffff;
+
+  --color-status-info-bg: #e6f2f4;
+  --color-status-info-text: #093f4a;
+  --color-status-warn-bg: #fdf0e8;
+  --color-status-warn-text: #8f380d;
+  --color-status-danger-bg: #fbeaea;
+  --color-status-danger-text: #8b1e1e;
+  --color-status-success-bg: #e7f4ed;
+  --color-status-success-text: #155734;
+  --color-status-neutral-bg: #efe8de;
+  --color-status-neutral-text: #4a3528;
+
+  /* Tipografia */
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Espaçamento e raios */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-8: 3rem;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  --shadow-sm: 0 1px 3px rgba(43, 33, 26, 0.07);
+  --shadow-md: 0 6px 20px rgba(43, 33, 26, 0.08);
+
+  --focus-ring: 0 0 0 3px rgba(184, 74, 20, 0.35);
+  --max-width-shell: 1200px;
+}
+
