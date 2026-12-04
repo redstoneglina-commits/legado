@@ -1,4 +1,4 @@
-# Comece aqui — Legado 0.2
+# Comece aqui — Legado 0.3
 
 Este ZIP contém o projeto completo revisado: interface, API, migrations, scripts e documentação. A aplicação continua utilizando PostgreSQL e a configuração de publicação da Vercel.
 
@@ -14,7 +14,7 @@ As credenciais não acompanham o pacote. Preserve as variáveis já cadastradas 
 
 ## 2. Atualize o banco
 
-A versão 0.2 acrescenta as migrations **006, 007 e 008**. A atualização é necessária para que a nova aplicação funcione.
+A versão 0.3 acrescenta as migrations **009 a 012**. O script consolidado também inclui 006–012 para bancos mais antigos. A atualização é necessária para que a nova aplicação funcione.
 
 ### Opção A — Terminal
 
@@ -34,11 +34,11 @@ O migrador registra as versões aplicadas e executa somente as pendentes. Esse c
 
 ### Opção B — Editor SQL do banco existente
 
-Se o banco atual já tem as migrations 001 a 005, abra `ATUALIZAR_BANCO.sql` e execute seu conteúdo no editor SQL do provedor PostgreSQL. O script consolida a atualização 006–008 e registra as migrations; pode ser reaplicado sem duplicar uma migration já registrada.
+Se o banco atual já tem as migrations 001 a 005, abra `ATUALIZAR_BANCO.sql` e execute seu conteúdo no editor SQL do provedor PostgreSQL. O script consolida a atualização 006–012 e registra as migrations; pode ser reaplicado sem duplicar uma migration já registrada.
 
 Escolha um dos caminhos para a atualização. Para um banco vazio, use a opção A. Não execute `migrate:down`: esse comando reverte estrutura e não faz parte da atualização.
 
-O usuário PostgreSQL precisa de permissão para **criar schemas e suas tabelas**. O aplicativo usa essa permissão para isolar cada sessão da demonstração.
+**Antes de publicar, crie uma branch de teste ou faça backup do Neon. Use conexão direta, sem `-pooler` no hostname.** O usuário PostgreSQL precisa de permissão para **criar schemas e suas tabelas**. O aplicativo usa essa permissão para isolar cada sessão da demonstração.
 
 ## 3. Confira localmente
 
@@ -46,7 +46,7 @@ O usuário PostgreSQL precisa de permissão para **criar schemas e suas tabelas*
 npm run dev
 ```
 
-Abra `http://127.0.0.1:5173`, entre em uma família e alterne entre os perfis. Use “Começar pelo cadastro” para demonstrar o processo desde o início ou “Restaurar estudo de caso” para explorar as exceções preparadas.
+Abra `http://127.0.0.1:5173`. Na entrada, explore uma família, crie um cenário próprio ou entre com as credenciais de laboratório. No cenário próprio, cadastre estruturas e beneficiários pelo registro; use Pessoas e contatos para cadastrar e selecionar os participantes. Use “Começar pelo cadastro” para demonstrar o processo desde o início ou “Restaurar estudo de caso” para explorar as exceções preparadas.
 
 Para verificar tipos e gerar o build:
 
@@ -54,7 +54,7 @@ Para verificar tipos e gerar o build:
 npm run check
 ```
 
-O resultado da verificação desta entrega está em `docs/VALIDACAO.md`.
+O resultado da verificação desta entrega está em `docs/VALIDACAO_0.3.md`.
 
 ## 4. Atualize a Vercel
 
@@ -62,11 +62,11 @@ Envie os arquivos extraídos ao repositório ligado ao projeto Vercel e mantenha
 
 | Variável | Valor/finalidade |
 | --- | --- |
-| `DATABASE_URL` | Conexão PostgreSQL de demonstração, preservada no painel |
+| `DATABASE_URL` | Conexão PostgreSQL direta de demonstração (sem `-pooler`) |
 | `DEMO_MODE` | `true` |
 | `APP_MODE` | `demo` |
 
-A configuração `vercel.json` já define build, diretório de saída, rotas da API e inclusão das migrations na função. Após atualizar o banco e o código, solicite um novo deploy no projeto Vercel. Veja o roteiro detalhado em `docs/deploy-vercel.md`.
+A configuração `vercel.json` já define build, diretório de saída, rotas da API e inclusão das migrations na função. Após conferir a versão em um ambiente de teste com banco separado e validar a matriz de aceite, solicite um novo deploy no projeto Vercel. Veja o roteiro detalhado em `docs/deploy-vercel.md`.
 
 **Nada foi publicado automaticamente por este pacote.** O endereço público continuará na versão anterior até você atualizar os arquivos, o banco e o deploy.
 

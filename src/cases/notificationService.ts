@@ -176,7 +176,7 @@ export async function notifyCaseBeneficiaries(
           alloc.beneficiaryId,
           refCode,
           channel,
-          maskSyntheticRecipient(alloc.beneficiaryId, channel),
+          maskSyntheticRecipient(alloc.syntheticContactChannel || alloc.beneficiaryId, channel),
           buildNeutralMessage(refCode),
           status,
           `init-${input.caseId}-${alloc.beneficiaryId}`,

@@ -1,3 +1,4 @@
+import { getPeople,getRules,type Person,type Rule } from '../api/resourcesClient.js';
 import { useEffect, useRef, useState } from 'react';
 import { credits, jurisdiction, label, personName, dateTime } from '../format.js';
 import {
@@ -22,6 +23,7 @@ export interface BeneficiaryRegistryPanelProps {
   sessionId: string;
   activeRole: string;
   scenarioJurisdiction: JurisdictionCode;
+  onChanged?:()=>void;
   actorLabels?: Readonly<Record<string, string>>;
 }
 
@@ -62,7 +64,15 @@ export function BeneficiaryRegistryPanel({
   activeRole,
   scenarioJurisdiction,
   actorLabels = {},
+  onChanged,
 }: BeneficiaryRegistryPanelProps) {
+  const [rules,setRules]=useState<Rule[]>([]);
+  const [trusted,setTrusted]=useState<Person[]>([]);
+  const [trustedIds,setTrustedIds]=useState<string[]>([]);
+  const [showCreate,setShowCreate]=useState(false);
+  const [newJurisdiction,setNewJurisdiction]=useState(scenarioJurisdiction);
+  const [newCredits,setNewCredits]=useState(50000);
+  const [newMonths,setNewMonths]=useState(6);
   const [structures, setStructures] = useState<StructureListItem[]>([]);
   const [selectedId, setSelectedId] = useState<string>('');
   const [details, setDetails] = useState<RegistryDetailsResponse | null>(null);
@@ -83,7 +93,9 @@ export function BeneficiaryRegistryPanel({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const list = await fetchStructures(sessionId);
+      const [list,availableRules,people]=await Promise.all([fetchStructures(sessionId),getRules(sessionId),getPeople(sessionId)]);
+      setRules(availableRules.filter(r=>r.active));
+      setTrusted(people.filter(p=>p.role==='TRUSTED_PERSON'));
       if (currentRequest !== requestId.current) return;
       setStructures(list);
       const targetId =
@@ -102,9 +114,11 @@ export function BeneficiaryRegistryPanel({
         setHistory(hist);
         setDraftAllocations(det.allocations);
         setInstructionsNote(det.activeVersion?.instructionsNote ?? '');
+        setTrustedIds(det.trustedPersons.length===3?det.trustedPersons.map(p=>p.id):people.filter(p=>p.role==='TRUSTED_PERSON').slice(0,3).map(p=>p.id));
       } else {
         setDetails(null);
         setHistory(null);
+        setTrustedIds([]);
       }
     } catch (error) {
       if (currentRequest !== requestId.current) return;
@@ -138,6 +152,7 @@ export function BeneficiaryRegistryPanel({
       setHistory(hist);
       setDraftAllocations(det.allocations);
       setInstructionsNote(det.activeVersion?.instructionsNote ?? '');
+      setTrustedIds(det.trustedPersons.length===3?det.trustedPersons.map(p=>p.id):trusted.slice(0,3).map(p=>p.id));
     } catch (error) {
       if (currentRequest !== requestId.current) return;
       setErrorMsg(
@@ -152,10 +167,11 @@ export function BeneficiaryRegistryPanel({
     setSuccessMsg(null);
     try {
       const created = await createPreEventStructureApi(sessionId, {
-        jurisdictionCode: scenarioJurisdiction,
-        totalCredits: 50000,
-        investmentMonths: 6,
+        jurisdictionCode: newJurisdiction,
+        totalCredits: newCredits,
+        investmentMonths: newMonths,
       });
+      setShowCreate(false);
       await loadAll(created.structureId);
       setSuccessMsg(
         `Estrutura pré-evento ${created.structureCode} criada para cadastro de beneficiários.`
@@ -205,11 +221,13 @@ export function BeneficiaryRegistryPanel({
         instructionsNote,
         allocations: draftAllocations,
         expectedVersionNumber,
+        trustedPersonIds:trustedIds as [string,string,string],
       });
       setDetails(updated);
       setDraftAllocations(updated.allocations);
       setInstructionsNote(updated.activeVersion?.instructionsNote ?? '');
       await loadAll(selectedId);
+      onChanged?.();
       setSuccessMsg(
         `Distribuição validada no servidor e salva como versão ${updated.activeVersion?.versionNumber ?? ''}.`
       );
@@ -271,13 +289,14 @@ export function BeneficiaryRegistryPanel({
               type="button"
               className="btn btn-accent"
               disabled={saving}
-              onClick={() => void handleCreateEditableStructure()}
+              onClick={()=>setShowCreate(v=>!v)} aria-expanded={showCreate}
             >
               Cadastrar nova estrutura
             </button>
           ) : null}
         </div>
 
+        {showCreate&&canCreatePreEvent?<form className="action-form" onSubmit={e=>{e.preventDefault();void handleCreateEditableStructure();}}><h3>Nova estrutura patrimonial fictícia</h3><div className="form-grid"><label className="field-group"><span>País da estrutura</span><select required value={newJurisdiction} onChange={e=>setNewJurisdiction(e.target.value)}>{rules.map(r=><option key={r.version} value={r.jurisdictionCode}>{r.displayName}</option>)}</select></label><label className="field-group"><span>Posição em créditos fictícios</span><input type="number" min="0.01" max="1000000000000" step="0.01" required value={newCredits} onChange={e=>setNewCredits(Number(e.target.value))}/></label><label className="field-group"><span>Tempo de investimento (meses)</span><input type="number" min={0} max={1200} required value={newMonths} onChange={e=>setNewMonths(Number(e.target.value))}/></label></div><button className="btn btn-primary" disabled={saving}>Criar estrutura</button></form>:null}
         {errorMsg ? (
           <div style={{ marginTop: '1rem' }}>
             <ErrorState message={errorMsg} />
@@ -387,8 +406,7 @@ export function BeneficiaryRegistryPanel({
                             })
                           }
                         >
-                          <option value="LUMINA_A">LUMINA_A (Lúmina)</option>
-                          <option value="BRUMALIA_B">BRUMALIA_B (Brumália)</option>
+                          {rules.map(r=><option key={r.version} value={r.jurisdictionCode}>{r.displayName}</option>)}
                         </select>
                       </label>
 
@@ -470,6 +488,7 @@ export function BeneficiaryRegistryPanel({
               )}
             </div>}
 
+            {details.canEdit?<div className="trusted-selection"><h3>Pessoas de confiança</h3><p className="page-note">Escolha três participantes distintos. Novos contatos podem ser cadastrados em <a href="#/people">Pessoas e contatos</a>. A seleção será preservada nesta versão.</p><div className="form-grid">{[0,1,2].map(i=><label className="field-group" key={i}><span>Pessoa de confiança {i+1}</span><select value={trustedIds[i]??''} onChange={e=>setTrustedIds(old=>{const next=[...old];next[i]=e.target.value;return next;})} disabled={saving}><option value="">Selecionar</option>{trusted.map(p=><option key={p.id} value={p.id} disabled={trustedIds.some((v,j)=>j!==i&&v===p.id)}>{p.name}</option>)}</select></label>)}</div></div>:null}
             <div className="distribution-summary">
               <div>
                 <strong>Total da distribuição:</strong>{' '}
@@ -500,7 +519,7 @@ export function BeneficiaryRegistryPanel({
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={saving || roundedTotal !== 100 || !draftAllocations.length}
+                    disabled={saving || roundedTotal !== 100 || !draftAllocations.length || trustedIds.filter(Boolean).length!==3 || new Set(trustedIds).size!==3}
                     onClick={() => void handleSaveDistribution()}
                   >
                     {saving ? 'Validando e salvando...' : 'Salvar nova versão'}

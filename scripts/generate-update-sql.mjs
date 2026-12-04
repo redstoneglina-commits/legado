@@ -6,7 +6,7 @@ const files=readdirSync(directory).filter(name=>/^\d+_.+\.sql$/.test(name)&&!nam
 const baseline=files.filter(name=>Number(name.slice(0,3))<=5).map(name=>name.slice(0,-4));
 const updates=files.filter(name=>Number(name.slice(0,3))>5);
 const lines=[
-  '-- LEGADO 0.2.0 — atualização do banco da demonstração existente.',
+  '-- LEGADO 0.3.0 — atualização do banco da demonstração existente.',
   '-- Execute no editor SQL do PostgreSQL configurado em DATABASE_URL.',
   '-- Pré-requisito: migrations originais 001 a 005 já aplicadas.',
   '-- Este arquivo é idempotente, transacional e não apaga os dados existentes.',

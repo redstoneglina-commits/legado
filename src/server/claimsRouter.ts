@@ -82,6 +82,7 @@ export async function handleClaimsRequest(
           claimId,
           syntheticDocCode:
             typeof body.syntheticDocCode === 'string' ? body.syntheticDocCode : '',
+          syntheticText: typeof body.syntheticText==='string'?body.syntheticText:undefined,
           bondProofRef:
             typeof body.bondProofRef === 'string' ? body.bondProofRef : '',
           simulatedFaceResult: body.simulatedFaceResult as SimulatedFaceResult,

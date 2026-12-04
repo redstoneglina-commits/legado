@@ -1,4 +1,6 @@
 import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { storeSyntheticDocument } from '../documents/syntheticDocument.js';
 import { fileURLToPath } from 'node:url';
 import type { Pool, PoolClient } from 'pg';
 import { createDbPool, withTransaction } from '../db/client.js';
@@ -254,16 +256,31 @@ export async function seedDemoDataOnClient(client: PoolClient, bundle: DemoFixtu
       );
     }
 
+    // Prepared study cases include the actual neutral messages and reference codes.
+    for (const cl of bundle.claims) {
+      const sc=bundle.cases.find(c=>c.id===cl.caseId);
+      if (!cl.referenceCode || !sc) continue;
+      const contact=bundle.beneficiaries.find(b=>b.id===cl.beneficiaryId)?.syntheticContactChannel??cl.beneficiaryId;
+      const sentAt=sc.contestationDeadlineAt?new Date(new Date(sc.contestationDeadlineAt).getTime()-(bundle.jurisdictionRuleSets.find(r=>r.id===sc.structureRuleSetId)?.contestationWindowHours??72)*3600000):new Date();
+      await client.query(`INSERT INTO simulated_notifications(id,case_id,beneficiary_id,reference_code,channel,masked_recipient,neutral_message,status,assisted_advisor_path,sent_at)
+        VALUES($1,$2,$3,$4,'IN_APP_SIMULATED',$5,$6,'DELIVERED_SIMULATED',$7,$8) ON CONFLICT(case_id,beneficiary_id) DO NOTHING`,[
+        `notif-fixture-${cl.id}`,cl.caseId,cl.beneficiaryId,cl.referenceCode,`canal-app-simulado://***-${contact.slice(-4)}`,
+        `[SIMULAÇÃO] Existe uma comunicação que pode exigir sua atenção. Referência: ${cl.referenceCode}. Detalhes somente após a verificação de identidade.`,
+        `/atendimento-assistido?ref=${cl.referenceCode}`,sentAt]);
+    }
+
     for (const evd of bundle.evidences) {
       const eventDates = evd.evidenceKind === 'EVENT' ? bundle.cases.find(c => c.id === evd.caseId) : undefined;
-      await client.query(
+      const content = `DOCUMENTO FICTÍCIO — NÃO VÁLIDO\nEstudo de caso LEGADO / Hacklab Glina\nCódigo: ${evd.documentCode}\nTipo: ${evd.evidenceKind}\nCaso: ${evd.caseId}\n${evd.claimId ? `Solicitação: ${evd.claimId}\n` : ''}Conteúdo de laboratório para exemplificar a comunicação, o vínculo ou a conferência. Não é certidão, identidade ou documento jurídico real.\nResultado preparado: ${evd.validationStatus}.`;
+      const computed = `demo-sha256-${createHash('sha256').update(content).digest('hex').slice(0,16)}`;
+      const inserted=await client.query(
         `INSERT INTO evidences (
            id, case_id, claim_id, evidence_kind, synthetic_label, document_code,
            declared_hash, computed_hash, integrity_status, validation_status,
            submitted_by_actor_id, validated_by_actor_id, metadata_redacted,
            validated_at, created_at
          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,COALESCE($15::timestamptz,NOW()))
-         ON CONFLICT (id) DO NOTHING`,
+         ON CONFLICT (id) DO NOTHING RETURNING id`,
         [
           evd.id,
           evd.caseId,
@@ -271,8 +288,8 @@ export async function seedDemoDataOnClient(client: PoolClient, bundle: DemoFixtu
           evd.evidenceKind,
           evd.syntheticLabel,
           evd.documentCode,
-          evd.declaredHash,
-          evd.computedHash,
+          evd.integrityStatus==='VERIFIED'?computed:evd.declaredHash,
+          computed,
           evd.integrityStatus,
           evd.validationStatus,
           evd.submittedByActorId,
@@ -282,6 +299,7 @@ export async function seedDemoDataOnClient(client: PoolClient, bundle: DemoFixtu
           eventDates?.reportedAt ?? null,
         ]
       );
+      if(inserted.rowCount) await storeSyntheticDocument(client,evd.id,content);
     }
 
     for (const gl of bundle.guardianLinks) {

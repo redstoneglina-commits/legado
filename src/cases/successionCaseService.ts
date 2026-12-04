@@ -206,6 +206,7 @@ export async function openSuccessionCase(
       fictitious_age: number;
       percentage: string;
       unaware_of_investment: boolean;
+      synthetic_contact_channel: string;
     }>(
       `SELECT
          ra.beneficiary_id,
@@ -213,6 +214,7 @@ export async function openSuccessionCase(
          ra.beneficiary_snapshot->>'residenceJurisdictionCode' AS residence_jurisdiction_code,
          (ra.beneficiary_snapshot->>'fictitiousAge')::int AS fictitious_age,
          ra.percentage::text,
+         ra.beneficiary_snapshot->>'syntheticContactChannel' AS synthetic_contact_channel,
          ra.unaware_of_investment
        FROM registry_allocations ra
        JOIN beneficiaries b ON b.id = ra.beneficiary_id
@@ -273,6 +275,7 @@ export async function openSuccessionCase(
         fictitiousAge: a.fictitious_age,
         percentage: a.percentage,
         unawareOfInvestment: a.unaware_of_investment,
+        syntheticContactChannel: a.synthetic_contact_channel,
       })),
       trustedPersons: witRes.rows.map((w) => ({
         witnessId: w.trusted_person_id,

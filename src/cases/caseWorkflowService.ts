@@ -7,6 +7,7 @@ import { requestTransition } from '../stateMachine/transitionService.js';
 import type { CaseCommand, ClaimCommand } from '../stateMachine/transitionTable.js';
 import { EntityNotFoundError, PermissionDeniedError } from '../stateMachine/errors.js';
 import { evaluateJurisdictionRules } from '../jurisdictions/jurisdictionEngine.js';
+import type { JurisdictionRuleDefinition } from '../jurisdictions/ruleRegistry.js';
 import { loadRuleRegistry } from '../jurisdictions/storedRuleRegistry.js';
 import { previewPayoutOptions, type PayoutOptionsPreview } from '../claims/payoutChoiceService.js';
 import { assertCaseAccess, isOperationalActor, type DomainActor } from './accessControl.js';
@@ -32,6 +33,7 @@ export interface WorkspaceClaim {
 }
 export interface CaseWorkspace {
   case:{id:string;structureId:string;structureCode:string;holderName:string;state:string;structureJurisdictionCode:string;structureRuleVersion:string;registryVersionId:string;reportedAt:string;contestationDeadlineAt:string|null;lockVersion:number};
+  appliedRule:JurisdictionRuleDefinition|null;
   claims:WorkspaceClaim[];
   evidences:EventList;notifications:NotificationList;
   witnessProgress:Awaited<ReturnType<typeof getWitnessProgress>>;
@@ -67,7 +69,7 @@ export async function getCaseWorkspace(pool:Pool,caseId:string,actor:DomainActor
   const claimsRes=await pool.query<BeneficiaryClaimRecord>('SELECT * FROM beneficiary_claims WHERE case_id=$1 ORDER BY id',[caseId]);
   const guardianRes=await pool.query<{id:string;claim_id:string;guardian_id:string;validation_status:string;evidence_id:string|null}>('SELECT * FROM guardian_links WHERE case_id=$1',[caseId]);
   const designatedRes=await pool.query<{beneficiary_id:string}>('SELECT beneficiary_id FROM beneficiary_guardian_designations WHERE guardian_id=$1',[actor.actorId]);
-  const ownIds=new Set(claimsRes.rows.filter(c=>c.beneficiary_id===actor.actorId || (actor.role==='GUARDIAN' && (designatedRes.rows.some(d=>d.beneficiary_id===c.beneficiary_id)||guardianRes.rows.some(g=>g.claim_id===c.id && g.guardian_id===actor.actorId)))).map(c=>c.id));
+  const ownIds=new Set(claimsRes.rows.filter(c=>c.beneficiary_id===actor.actorId || (actor.role==='GUARDIAN' && (guardianRes.rows.some(g=>g.claim_id===c.id && g.guardian_id===actor.actorId)||(!guardianRes.rows.some(g=>g.claim_id===c.id)&&designatedRes.rows.some(d=>d.beneficiary_id===c.beneficiary_id))))).map(c=>c.id));
   const visible=claimsRes.rows.filter(c=>broad||ownIds.has(c.id));
   const ownIdentityVerified=visible.some(c=>ownIds.has(c.id)&&Boolean(c.identity_verified_at)&&(actor.role!=='GUARDIAN'||guardianRes.rows.some(g=>g.claim_id===c.id&&g.guardian_id===actor.actorId&&g.validation_status==='HUMAN_VERIFIED')));
   const protectedIdentity=['BENEFICIARY','GUARDIAN'].includes(actor.role)&&!ownIdentityVerified;
@@ -82,7 +84,7 @@ export async function getCaseWorkspace(pool:Pool,caseId:string,actor:DomainActor
   for(const cl of visible){
     const own=ownIds.has(cl.id);
     const guardian=guardianRes.rows.find(g=>g.claim_id===cl.id);
-    const amountVisible=broad || (own && Boolean(cl.identity_verified_at) && (actor.role!=='GUARDIAN'||guardian?.validation_status==='HUMAN_VERIFIED'));
+    const amountVisible=broad || (own && Boolean(cl.identity_verified_at) && (actor.role!=='GUARDIAN'||(guardian?.guardian_id===actor.actorId&&guardian.validation_status==='HUMAN_VERIFIED')));
     const identityRes=await pool.query<{id:string;document_code:string;validation_status:string;metadata_redacted:{simulatedFaceResult?:string}}>("SELECT * FROM evidences WHERE claim_id=$1 AND evidence_kind='IDENTITY' ORDER BY created_at DESC,id DESC",[cl.id]);
     const choiceRes=await pool.query<{id:string;option_type:string;destination_type:string;destination_ref:string}>('SELECT * FROM beneficiary_choices WHERE claim_id=$1',[cl.id]);
     const choice=choiceRes.rows[0];
@@ -117,7 +119,8 @@ export async function getCaseWorkspace(pool:Pool,caseId:string,actor:DomainActor
   const registeredWitness=sc.frozen_snapshot.trustedPersons.some(w=>w.witnessId===actor.actorId);
   return {
     case:{id:sc.id,structureId:sc.structure_id,structureCode:sc.structure_code,holderName:protectedIdentity?'Informação protegida':sc.holder_name,state:sc.state,structureJurisdictionCode:sc.structure_jurisdiction_code,structureRuleVersion:sc.structure_rule_version,registryVersionId:sc.registry_version_id,reportedAt:new Date(sc.reported_at).toISOString(),contestationDeadlineAt:deadline?.toISOString()??null,lockVersion:sc.lock_version},
-    claims,evidences:broad||registeredWitness?evidences:[],notifications:notifications.filter(n=>isOperationalActor(actor)||visible.some(c=>ownIds.has(c.id)&&c.beneficiary_id===n.beneficiaryId)||n.beneficiaryId===actor.actorId||(actor.role==='GUARDIAN'&&designatedRes.rows.some(d=>d.beneficiary_id===n.beneficiaryId))),witnessProgress:['BENEFICIARY','GUARDIAN'].includes(actor.role)?{...witnessProgress,votes:[]}:witnessProgress,
+    appliedRule:(await loadRuleRegistry(pool))[sc.structure_rule_version]??null,
+    claims,evidences:broad||registeredWitness?evidences:[],notifications:notifications.filter(n=>isOperationalActor(actor)||visible.some(c=>ownIds.has(c.id)&&c.beneficiary_id===n.beneficiaryId)||n.beneficiaryId===actor.actorId),witnessProgress:['BENEFICIARY','GUARDIAN'].includes(actor.role)?{...witnessProgress,votes:[]}:witnessProgress,
     opinions:protectedIdentity?[]:opinions.filter(o=>broad||(o.claimId!==null&&ownIds.has(o.claimId))),
     contestations:broad?contestations:contestations.filter(c=>c.openedByActorId===actor.actorId||(c.claimId!==null&&ownIds.has(c.claimId))),
     timeline:timelineRes.rows.map(t=>({id:t.id,action:t.action,actorRole:t.actor_role,occurredAt:new Date(t.occurred_at).toISOString(),previousState:t.previous_state,newState:t.new_state})),

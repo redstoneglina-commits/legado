@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import type { ActorRole, FrozenRegistrySnapshot } from '../db/types.js';
 import { recordAuditEvent } from '../audit/auditService.js';
 import { withTransaction } from '../db/client.js';
+import { registerContactMessage } from '../communication/contactMessages.js';
 import { requestTransition } from '../stateMachine/transitionService.js';
 
 export interface NeutralClaimResponse {
@@ -36,7 +37,9 @@ export async function startClaimByReferenceCode(
   const protocolCode = `PROT-${randomUUID().slice(0, 8).toUpperCase()}`;
 
   if (input.requestAssistedService || !input.referenceCode?.trim()) {
-    await recordAuditEvent(pool, {
+    await withTransaction(pool,async client=>{
+    if(actor.role!=='ADVISOR')await registerContactMessage(client,actor,{actorId:'adv-demo-01',role:'ADVISOR'},'ASSISTED',protocolCode);
+    await recordAuditEvent(client, {
       actorId: actor.actorId,
       actorRole: actor.role,
       action: 'ASSISTED_CLAIM_REQUESTED',
@@ -47,6 +50,7 @@ export async function startClaimByReferenceCode(
       outcome: 'SUCCESS',
       reasonCode: 'NO_REFERENCE_CODE_ASSISTED',
       metadata: { protocolCode },
+    });
     });
 
     return {
@@ -116,7 +120,7 @@ export async function startClaimByReferenceCode(
       const linked=await client.query('SELECT 1 FROM guardian_links WHERE case_id=$1 AND beneficiary_id=$2 AND guardian_id=$3',[notif.case_id,notif.beneficiary_id,actor.actorId]);
       canStart=Boolean(linked.rows[0]);
       if(!canStart){
-        const designated=await client.query('SELECT 1 FROM beneficiary_guardian_designations WHERE beneficiary_id=$1 AND guardian_id=$2',[notif.beneficiary_id,actor.actorId]);
+        const designated=await client.query('SELECT 1 FROM beneficiary_guardian_designations d WHERE d.beneficiary_id=$1 AND d.guardian_id=$2 AND NOT EXISTS (SELECT 1 FROM guardian_links g WHERE g.case_id=$3 AND g.beneficiary_id=d.beneficiary_id)',[notif.beneficiary_id,actor.actorId,notif.case_id]);
         canStart=Boolean(designated.rows[0]);
       }
     }

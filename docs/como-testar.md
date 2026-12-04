@@ -1,3 +1,5 @@
+> Para os novos fluxos da versão 0.3 (login, cenário vazio, pessoas, documentos, jurisdições e mensagens), siga primeiro [ALTERACOES_0.3.md](ALTERACOES_0.3.md). Os casos anteriores continuam como roteiro de regressão.
+
 # Como testar — Legado 0.2
 
 Todos os dados, documentos, canais e créditos da demonstração são fictícios. As ações ficam na sessão atual e na família selecionada.

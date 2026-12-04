@@ -22,6 +22,7 @@ export interface DemoScenarioDescriptor {
 
 export interface DemoSessionState {
   sessionId: string;
+  isCustom?: boolean;
   isSimulation: true;
   disclaimer: string;
   scenario: DemoScenarioDescriptor;
@@ -40,6 +41,9 @@ export interface DemoCatalogResponse {
 }
 
 const SESSION_STORAGE_KEY = 'cartorio_d6_demo_session_id';
+const CONTEXT_KEY = 'cartorio_d6_demo_context';
+export function expectedContextHeaders(): Record<string,string> { try { const context=window.sessionStorage.getItem(CONTEXT_KEY); return context?{'x-demo-context':context}:{}; } catch { return {}; } }
+
 
 export function getStoredDemoSessionId(): string | null {
   try {
@@ -55,6 +59,7 @@ export function setStoredDemoSessionId(sessionId: string | null): void {
       window.sessionStorage.setItem(SESSION_STORAGE_KEY, sessionId);
     } else {
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      window.sessionStorage.removeItem(CONTEXT_KEY);
     }
   } catch {
     // Ambiente sem sessionStorage disponível
@@ -87,6 +92,8 @@ async function requestDemoApi<T>(
   if (!res.ok) {
     throw new Error(data.message ?? 'Falha ao comunicar com o serviço de demonstração.');
   }
+  const state=data as Partial<DemoSessionState>;
+  if(state.activeActor&&state.scenario)try{window.sessionStorage.setItem(CONTEXT_KEY,`${state.scenario.id}:${state.activeActor.actorId}:${state.resetCount}`);}catch{}
   return data as T;
 }
 
@@ -164,3 +171,12 @@ export function advanceDemoClock(sessionId: string, hours: number): Promise<Demo
   }, sessionId);
 }
 
+
+export async function accessWorkspace(mode:'login'|'signup',payload:{alias:string;password:string;name?:string;scenarioId?:DemoScenarioId}):Promise<DemoSessionState>{
+  const session=await requestDemoApi<DemoSessionState>(`/api/workspace/${mode}`,{method:'POST',body:JSON.stringify(payload)});
+  setStoredDemoSessionId(session.sessionId);return session;
+}
+export async function exitWorkspace(sessionId:string):Promise<void>{
+  if(sessionId.startsWith('lab_'))await requestDemoApi('/api/workspace/logout',{method:'POST'},sessionId);
+  setStoredDemoSessionId(null);
+}

@@ -50,7 +50,7 @@ export async function cleanupDemoSessions(pool: Pool, options: CleanupOptions): 
     `SELECT s.id, COUNT(i.schema_name)::text AS instance_count
      FROM public.demo_sessions s
      LEFT JOIN public.demo_instances i ON i.session_id = s.id
-     WHERE s.is_simulation = TRUE AND s.updated_at < $1
+     WHERE s.is_simulation = TRUE AND s.workspace_name IS NULL AND s.updated_at < $1
      GROUP BY s.id ORDER BY s.id`, [cutoff]
   );
   const result: CleanupSummary = {
@@ -75,7 +75,7 @@ export async function cleanupDemoSessions(pool: Pool, options: CleanupOptions): 
       // A request may have refreshed the session since the dry-run query.
       const current = await client.query<{ id: string }>(
         `SELECT id FROM public.demo_sessions
-         WHERE id = $1 AND is_simulation = TRUE AND updated_at < $2 FOR UPDATE`,
+         WHERE id = $1 AND is_simulation = TRUE AND workspace_name IS NULL AND updated_at < $2 FOR UPDATE`,
         [candidate.id, cutoff]
       );
       if (!current.rows[0]) {

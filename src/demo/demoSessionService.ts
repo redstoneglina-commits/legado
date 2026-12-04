@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { recordAuditEvent } from '../audit/auditService.js';
-import { createDemoInstance, poolForClient, quoteDemoSchema, withSessionLock } from './demoIsolation.js';
+import { createDemoInstance, poolForClient, quoteDemoSchema, withSessionLock, assertSessionCapacity } from './demoIsolation.js';
 import {
   DEMO_SCENARIOS,
   getDemoActor,
@@ -50,12 +50,14 @@ interface DemoSessionRow {
   clock_offset_hours: number;
   starting_point: 'registration' | 'case-study';
   is_simulation: boolean;
+  workspace_name?: string | null;
   created_at: Date;
   updated_at: Date;
 }
 
 export interface DemoSessionState {
   sessionId: string;
+  isCustom?: boolean;
   isSimulation: true;
   disclaimer: string;
   scenario: DemoScenarioDescriptor;
@@ -85,31 +87,22 @@ export function assertDemoModeAllowed(): void {
   }
 }
 
-function hydrateSession(row: DemoSessionRow): DemoSessionState {
-  const scenario = getDemoScenario(row.scenario_id);
-  if (!scenario) {
-    throw new DemoValidationError(`Cenário desconhecido: ${row.scenario_id}`);
+async function hydrateSession(db: Pick<Pool,'query'>, row: DemoSessionRow): Promise<DemoSessionState> {
+  const template = getDemoScenario(row.scenario_id);
+  if (!template) throw new DemoValidationError('Cenário desconhecido.');
+  const instance = await db.query<{schema_name:string}>('SELECT schema_name FROM public.demo_instances WHERE session_id=$1 AND scenario_id=$2',[row.id,row.scenario_id]);
+  let actors = [...template.actors];
+  if (instance.rows[0]) {
+    const schema=quoteDemoSchema(instance.rows[0].schema_name);
+    const people=await db.query<{id:string;name:string;role:DemoActorProfile['role']}>(`SELECT id,synthetic_name AS name,'HOLDER' AS role FROM ${schema}.holders UNION ALL SELECT id,synthetic_name,'BENEFICIARY' FROM ${schema}.beneficiaries UNION ALL SELECT id,synthetic_name,'TRUSTED_PERSON' FROM ${schema}.trusted_persons UNION ALL SELECT id,synthetic_name,'GUARDIAN' FROM ${schema}.guardians ORDER BY role,name`);
+    const roleLabels: Record<string,string>={HOLDER:'Titular',BENEFICIARY:'Beneficiário',TRUSTED_PERSON:'Pessoa de confiança',GUARDIAN:'Representante legal'};
+    const stored=people.rows.map(person=>{ const preset=template.actors.find(a=>a.actorId===person.id); return {actorId:person.id,label:person.name,role:person.role,roleLabel:preset?.roleLabel??roleLabels[person.role]??person.role,summary:preset?.summary??'Participante fictício cadastrado no ambiente'}; });
+    actors=[...stored,...template.actors.filter(a=>['ADVISOR','ANALYST','EXECUTOR','AUDITOR'].includes(a.role))];
   }
-  const activeActor =
-    getDemoActor(row.scenario_id, row.active_actor_id) ??
-    getDemoActor(row.scenario_id, scenario.defaultActorId);
-
-  if (!activeActor) {
-    throw new DemoValidationError('Perfil de ator demo indisponível.');
-  }
-
-  return {
-    sessionId: row.id,
-    isSimulation: true,
-    disclaimer: SIMULATION_DISCLAIMER,
-    scenario,
-    activeActor,
-    resetCount: row.reset_count,
-    clockNow: new Date(Date.now() + (row.clock_offset_hours ?? 0) * 3_600_000).toISOString(),
-    clockOffsetHours: row.clock_offset_hours ?? 0,
-    startingPoint: row.starting_point ?? 'case-study',
-    updatedAt: new Date(row.updated_at).toISOString(),
-  };
+  const scenario:DemoScenarioDescriptor={...template,actors,...(row.workspace_name?{title:`Espaço de ${row.workspace_name}`,headline:'Cenário próprio · registros fictícios',highlights:['Crie estruturas, cadastre participantes e percorra a jornada completa.'],defaultActorId:'hold-lab'}:{})};
+  const activeActor=actors.find(a=>a.actorId===row.active_actor_id)??actors.find(a=>a.actorId===scenario.defaultActorId);
+  if(!activeActor) throw new DemoValidationError('Perfil de ator demo indisponível.');
+  return {sessionId:row.id,isCustom:Boolean(row.workspace_name),isSimulation:true,disclaimer:SIMULATION_DISCLAIMER,scenario,activeActor,resetCount:row.reset_count,clockNow:new Date(Date.now()+(row.clock_offset_hours??0)*3_600_000).toISOString(),clockOffsetHours:row.clock_offset_hours??0,startingPoint:row.starting_point??'case-study',updatedAt:new Date(row.updated_at).toISOString()};
 }
 
 export async function enterDemoSession(
@@ -133,16 +126,20 @@ export async function enterDemoSession(
   }
   const sessionId = `demo_${randomUUID()}`;
   return withSessionLock(pool, sessionId, async client => {
-    const res = await client.query<DemoSessionRow>(
+    await client.query('BEGIN');
+    try {
+      await assertSessionCapacity(client,false);
+      const res = await client.query<DemoSessionRow>(
       `INSERT INTO public.demo_sessions (
          id, scenario_id, active_actor_id, active_actor_role, reset_count, is_simulation
        ) VALUES ($1, $2, $3, $4, 0, TRUE) RETURNING *`,
       [sessionId, scenario.id, defaultActor.actorId, defaultActor.role]
     );
-    try {
+      await client.query('COMMIT');
       await createDemoInstance(client, sessionId, scenario.id);
-      return hydrateSession(res.rows[0]!);
+      return hydrateSession(poolForClient(client), res.rows[0]!);
     } catch (error) {
+      await client.query('ROLLBACK').catch(()=>{});
       await client.query('DELETE FROM public.demo_sessions WHERE id = $1', [sessionId]);
       throw error;
     }
@@ -165,7 +162,7 @@ export async function getDemoSession(
   if (!row) {
     throw new DemoSessionNotFoundError('Sessão de demonstração não encontrada.');
   }
-  return hydrateSession(row);
+  return hydrateSession(pool, row);
 }
 
 export async function switchDemoActor(
@@ -174,14 +171,14 @@ export async function switchDemoActor(
   assertDemoModeAllowed();
   return withSessionLock(pool, sessionId, async client => {
     const current = await getDemoSession(poolForClient(client), sessionId);
-    const target = getDemoActor(current.scenario.id, actorId);
+    const target = current.scenario.actors.find(a=>a.actorId===actorId);
     if (!target) throw new DemoValidationError('Perfil indisponível neste cenário.');
     const result = await client.query<DemoSessionRow>(
       `UPDATE public.demo_sessions SET active_actor_id = $2, active_actor_role = $3,
          updated_at = NOW() WHERE id = $1 RETURNING *`,
       [sessionId, target.actorId, target.role]
     );
-    return hydrateSession(result.rows[0]!);
+    return hydrateSession(poolForClient(client), result.rows[0]!);
   });
 }
 
@@ -194,7 +191,7 @@ export async function restoreDemoSession(pool: Pool, sessionId: string): Promise
       'UPDATE public.demo_sessions SET updated_at = NOW() WHERE id = $1 RETURNING *',
       [current.sessionId]
     );
-    return hydrateSession(result.rows[0]!);
+    return hydrateSession(poolForClient(client), result.rows[0]!);
   });
 }
 
@@ -205,7 +202,8 @@ export async function switchDemoScenario(
   const target = getDemoScenario(scenarioId);
   if (!target) throw new DemoValidationError('Cenário fictício inválido.');
   return withSessionLock(pool, sessionId, async client => {
-    await getDemoSession(poolForClient(client), sessionId);
+    const current=await getDemoSession(poolForClient(client), sessionId);
+    if(current.isCustom) throw new DemoValidationError('O espaço próprio preserva seus registros. Crie outra estrutura para mudar de jurisdição.');
     await createDemoInstance(client, sessionId, target.id);
     const instance = await client.query<{ starting_point: string }>('SELECT starting_point FROM public.demo_instances WHERE session_id=$1 AND scenario_id=$2', [sessionId, target.id]);
     const actor = instance.rows[0]?.starting_point === 'registration'
@@ -213,10 +211,10 @@ export async function switchDemoScenario(
       : getDemoActor(target.id, target.defaultActorId)!;
     const result = await client.query<DemoSessionRow>(
       `UPDATE public.demo_sessions SET scenario_id = $2, active_actor_id = $3,
-         active_actor_role = $4, starting_point = (SELECT starting_point FROM public.demo_instances WHERE session_id = $1 AND scenario_id = $2), updated_at = NOW() WHERE id = $1 RETURNING *`,
+         active_actor_role = $4, starting_point = (SELECT starting_point FROM public.demo_instances WHERE session_id = $1 AND scenario_id = $2), clock_offset_hours=(SELECT clock_offset_hours FROM public.demo_instances WHERE session_id=$1 AND scenario_id=$2), updated_at = NOW() WHERE id = $1 RETURNING *`,
       [sessionId, target.id, actor.actorId, actor.role]
     );
-    return hydrateSession(result.rows[0]!);
+    return hydrateSession(poolForClient(client), result.rows[0]!);
   });
 }
 
@@ -226,6 +224,7 @@ export async function resetDemoSession(
   assertDemoModeAllowed();
   return withSessionLock(pool, sessionId, async client => {
     const current = await getDemoSession(poolForClient(client), sessionId);
+    if(current.isCustom) throw new DemoValidationError('O espaço próprio não pode ser substituído por uma família pronta.');
     const target = scenarioId ? getDemoScenario(scenarioId) : current.scenario;
     if (!target) throw new DemoValidationError('Cenário fictício inválido para reinício.');
     if (!['registration', 'case-study'].includes(startingPoint)) throw new DemoValidationError('Ponto inicial inválido.');
@@ -239,7 +238,7 @@ export async function resetDemoSession(
          clock_offset_hours = 0, starting_point = $5, updated_at = NOW() WHERE id = $1 RETURNING *`,
       [sessionId, target.id, actor.actorId, actor.role, startingPoint]
     );
-    return hydrateSession(result.rows[0]!);
+    return hydrateSession(poolForClient(client), result.rows[0]!);
   });
 }
 
@@ -265,14 +264,15 @@ export async function advanceDemoClock(pool: Pool, sessionId: string, hours: num
         `UPDATE public.demo_sessions SET clock_offset_hours = clock_offset_hours + $2,
            updated_at = NOW() WHERE id = $1 RETURNING *`, [sessionId, hours]
       );
+      await client.query('UPDATE public.demo_instances SET clock_offset_hours=$3 WHERE session_id=$1 AND scenario_id=$2',[sessionId,current.scenario.id,current.clockOffsetHours+hours]);
       await recordAuditEvent(client, {
         actorId: current.activeActor.actorId, actorRole: current.activeActor.role,
-        action: 'DEMO_CLOCK_ADVANCED', entityType: 'demo_sessions', entityId: sessionId,
+        action: 'DEMO_CLOCK_ADVANCED', entityType: 'demo_sessions', entityId: current.scenario.id,
         correlationId: randomUUID(), outcome: 'SUCCESS', reasonCode: 'SYNTHETIC_TIME_ADVANCE',
         metadata: { hours, previousOffsetHours: current.clockOffsetHours, newOffsetHours: current.clockOffsetHours + hours },
       });
       await client.query('COMMIT');
-      return hydrateSession(result.rows[0]!);
+      return hydrateSession(poolForClient(client), result.rows[0]!);
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;

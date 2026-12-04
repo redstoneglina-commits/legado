@@ -36,6 +36,8 @@ export function createDbPool(connectionString?: string): Pool {
   if (!resolvedUrl) {
     throw new Error('DATABASE_URL não configurada no ambiente ou arquivo .env.');
   }
+  // This application uses session advisory locks and search_path. Transaction poolers are incompatible.
+  if (new URL(resolvedUrl).hostname.includes('-pooler')) throw new Error('Use a conexão direta do Neon (sem -pooler) em DATABASE_URL para preservar o isolamento de sessões.');
   return new Pool({
     connectionString: resolvedUrl,
     max: 10,

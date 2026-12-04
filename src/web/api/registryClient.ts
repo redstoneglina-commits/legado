@@ -1,4 +1,5 @@
-export type JurisdictionCode = 'LUMINA_A' | 'BRUMALIA_B';
+import { expectedContextHeaders } from './demoClient.js';
+export type JurisdictionCode = string;
 
 export interface StructureListItem {
   id: string;
@@ -56,7 +57,7 @@ async function requestRegistryApi<T>(
     ...options,
     headers: {
       'Content-Type': 'application/json',
-      'x-demo-session-id': sessionId,
+      'x-demo-session-id': sessionId, ...expectedContextHeaders(),
       ...(options.headers as Record<string, string> | undefined),
     },
   });
@@ -115,6 +116,7 @@ export function saveDistributionApi(
     instructionsNote: string;
     allocations: RegistryAllocationDetail[];
     expectedVersionNumber?: number;
+    trustedPersonIds?: [string,string,string];
   }
 ): Promise<RegistryDetailsResponse> {
   return requestRegistryApi<RegistryDetailsResponse>(

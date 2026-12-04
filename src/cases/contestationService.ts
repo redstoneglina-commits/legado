@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { storeSyntheticDocument,validateSyntheticText } from '../documents/syntheticDocument.js';
+import { createHash,randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import type { ActorRole, ContestationStatus } from '../db/types.js';
 import { recordAuditEvent } from '../audit/auditService.js';
@@ -27,6 +28,7 @@ export interface ContestationSummary {
   reason: string;
   status: ContestationStatus;
   isPostExecution: boolean;
+  evidenceId: string|null;
   resolutionNotes: string | null;
   resolvedByActorId: string | null;
   openedAt: string;
@@ -53,6 +55,7 @@ export async function listCaseContestations(
     reason: string;
     status: ContestationStatus;
     is_post_execution: boolean;
+    evidence_id: string|null;
     resolution_notes: string | null;
     resolved_by_actor_id: string | null;
     opened_at: Date;
@@ -71,6 +74,7 @@ export async function listCaseContestations(
     reason: r.reason,
     status: r.status,
     isPostExecution: r.is_post_execution,
+    evidenceId:r.evidence_id,
     resolutionNotes: r.resolution_notes,
     resolvedByActorId: r.resolved_by_actor_id,
     openedAt: new Date(r.opened_at).toISOString(),
@@ -86,6 +90,7 @@ export async function openContestation(
     category: string;
     reason: string;
     evidenceRef?: string;
+    syntheticText?: string;
     nowOverride?: Date;
     correlationId?: string;
   },
@@ -102,6 +107,8 @@ export async function openContestation(
     );
   }
 
+  const content=input.syntheticText===undefined||input.syntheticText===''?null:validateSyntheticText(input.syntheticText);
+  validateSyntheticText(input.category,100);validateSyntheticText(input.reason,1000);
   const correlationId = input.correlationId ?? `corr-cnt-${randomUUID()}`;
   const now = input.nowOverride ?? workflowNow();
 
@@ -163,11 +170,17 @@ export async function openContestation(
       input.evidenceRef ? ` (Ref: ${input.evidenceRef.trim()})` : ''
     }`;
 
+    let evidenceId:string|null=null;
+    if(content){
+      evidenceId=`evd-cont-${randomUUID().slice(0,12)}`;const hash=`demo-sha256-${createHash('sha256').update(content).digest('hex').slice(0,16)}`;
+      await client.query(`INSERT INTO evidences(id,case_id,claim_id,evidence_kind,synthetic_label,document_code,declared_hash,computed_hash,integrity_status,validation_status,submitted_by_actor_id,metadata_redacted) VALUES($1,$2,$3,'CONTESTATION','DOCUMENTO FICTÍCIO — NÃO VÁLIDO',$4,$5,$5,'VERIFIED','HUMAN_REVIEW_REQUIRED',$6,'{}'::jsonb)`,[evidenceId,sc.id,input.claimId??null,`DOC-CONTESTACAO-${contestationId}`,hash,actor.actorId]);
+      await storeSyntheticDocument(client,evidenceId,content);
+    }
     await client.query(
       `INSERT INTO contestations (
          id, case_id, claim_id, opened_by_actor_id, opened_by_role,
-         reason, status, is_post_execution
-       ) VALUES ($1,$2,$3,$4,$5,$6,'OPEN',$7)`,
+         reason, status, is_post_execution,evidence_id
+       ) VALUES ($1,$2,$3,$4,$5,$6,'OPEN',$7,$8)`,
       [
         contestationId,
         sc.id,
@@ -175,7 +188,7 @@ export async function openContestation(
         actor.actorId,
         actor.role,
         fullReason,
-        isPostExecution,
+        isPostExecution,evidenceId,
       ]
     );
 
@@ -245,7 +258,7 @@ export async function openContestation(
       openedByRole: actor.role,
       reason: fullReason,
       status: 'OPEN',
-      isPostExecution,
+      isPostExecution,evidenceId,
       resolutionNotes: null,
       resolvedByActorId: null,
       openedAt: new Date(rowRes.rows[0]!.opened_at).toISOString(),
@@ -292,6 +305,7 @@ export async function resolveContestation(
       reason: string;
       status: ContestationStatus;
       is_post_execution: boolean;
+      evidence_id: string | null;
       opened_at: Date;
     }>('SELECT * FROM contestations WHERE id = $1 FOR UPDATE', [
       input.contestationId,
@@ -397,6 +411,7 @@ export async function resolveContestation(
       reason: cnt.reason,
       status: nextCntStatus,
       isPostExecution: cnt.is_post_execution,
+      evidenceId: cnt.evidence_id,
       resolutionNotes: input.resolutionNotes.trim(),
       resolvedByActorId: actor.actorId,
       openedAt: new Date(cnt.opened_at).toISOString(),

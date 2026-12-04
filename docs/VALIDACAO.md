@@ -1,3 +1,5 @@
+> **Histórico da versão 0.2.0.** Estes resultados não certificam a versão 0.3. Consulte [VALIDACAO_0.3.md](VALIDACAO_0.3.md) para a execução atual.
+
 # Validação da entrega — Legado 0.2.0
 
 Verificação concluída em **4 de dezembro de 2026**, sobre a revisão preparada a partir do commit `1a7c9ecadd8b5c6ee5bc2f437e8143737420212d`.

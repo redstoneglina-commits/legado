@@ -1,3 +1,4 @@
+import { expectedContextHeaders } from '../api/demoClient.js';
 import { useEffect, useState } from 'react';
 import { label, dateTime } from '../format.js';
 import { EmptyState, ErrorState, LoadingState } from './FeedbackStates.js';
@@ -27,11 +28,12 @@ interface AuditItem {
 export interface AuditTrailPanelProps {
   sessionId: string;
   activeRole: string;
+  actorLabels?:Record<string,string>;
 }
 
 export function AuditTrailPanel({
   sessionId,
-  activeRole,
+  activeRole,actorLabels={},
 }: AuditTrailPanelProps) {
   const [caseId, setCaseId] = useState('');
   const [actorId, setActorId] = useState('');
@@ -58,7 +60,7 @@ export function AuditTrailPanel({
       if (state.trim()) params.set('state', state.trim());
 
       const res = await fetch(`/api/audit/events?${params.toString()}`, {
-        headers: { 'x-demo-session-id': sessionId },
+        headers: { 'x-demo-session-id': sessionId, ...expectedContextHeaders() },
       });
       const data = (await res.json()) as {
         message?: string;
@@ -165,13 +167,13 @@ export function AuditTrailPanel({
                     </span>
                   </div>
                   <p className="timeline-note">
-                    <strong>Ator:</strong> {ev.actor_id} ({label(ev.actor_role)})
+                    <strong>Ator:</strong> {actorLabels[ev.actor_id]??label(ev.actor_role)}
                     {ev.previous_state || ev.new_state
                       ? ` · Estado: ${ev.previous_state ? label(ev.previous_state) : 'Início'} → ${ev.new_state ? label(ev.new_state) : 'Sem alteração'}`
                       : ''}
                     {ev.rule_version ? ` · Regra: ${ev.rule_version}` : ''}
                   </p>
-                  <details className="disclosure"><summary>Referências técnicas do evento</summary><dl className="technical-list"><div><dt>Ação</dt><dd><code>{ev.action}</code></dd></div><div><dt>Correlação</dt><dd><code>{ev.correlation_id}</code></dd></div><div><dt>Motivo</dt><dd>{ev.reason_code}</dd></div><div><dt>Caso / parcela</dt><dd>{ev.case_id ?? '—'} / {ev.claim_id ?? '—'}</dd></div></dl></details>
+                  <details className="disclosure"><summary>Referências técnicas do evento</summary><dl className="technical-list"><div><dt>Ação</dt><dd><code>{ev.action}</code></dd></div><div><dt>Correlação</dt><dd><code>{ev.correlation_id}</code></dd></div><div><dt>Motivo</dt><dd>{label(ev.reason_code)}</dd></div><div><dt>Identificador do ator</dt><dd><code>{ev.actor_id}</code></dd></div><div><dt>Caso / parcela</dt><dd>{ev.case_id ?? '—'} / {ev.claim_id ?? '—'}</dd></div></dl></details>
                 </li>
               );
             })}

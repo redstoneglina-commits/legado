@@ -131,9 +131,7 @@ export async function handleRegistryRequest(
       const holderId =
         typeof body.holderId === 'string'
           ? body.holderId
-          : actor.session.scenario.id === 'familia-nascimento'
-            ? 'hold-nasc-01'
-            : 'hold-oliv-01';
+          : actor.session.scenario.actors.find(a=>a.role==='HOLDER')?.actorId ?? ''; 
       const jurisdictionCode = (
         typeof body.jurisdictionCode === 'string'
           ? body.jurisdictionCode
@@ -175,6 +173,7 @@ export async function handleRegistryRequest(
       const allocations = Array.isArray(body.allocations)
         ? (body.allocations as BeneficiaryAllocationInput[])
         : [];
+      if(body.trustedPersonIds!==undefined&&(!Array.isArray(body.trustedPersonIds)||body.trustedPersonIds.length!==3||!body.trustedPersonIds.every(id=>typeof id==='string')))throw new RegistryValidationError('Selecione três pessoas de confiança distintas.');
       const trustedPersonIds =
         Array.isArray(body.trustedPersonIds) &&
         body.trustedPersonIds.length === 3 &&

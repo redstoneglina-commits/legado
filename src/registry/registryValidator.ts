@@ -1,6 +1,6 @@
 import type { ActorRole } from '../db/types.js';
 
-export type JurisdictionCode = 'LUMINA_A' | 'BRUMALIA_B';
+export type JurisdictionCode = string;
 
 export interface BeneficiaryAllocationInput {
   beneficiaryId?: string;
@@ -146,7 +146,8 @@ export interface NormalizedAllocation {
 
 export function validateDistributionInput(
   input: SaveDistributionInput,
-  holderId?: string
+  holderId?: string,
+  allowedJurisdictions: ReadonlySet<string> = ALLOWED_JURISDICTIONS
 ): {
   instructionsNote: string;
   allocations: NormalizedAllocation[];
@@ -158,6 +159,7 @@ export function validateDistributionInput(
     );
   }
 
+  if(input.allocations.length>100 || (input.instructionsNote!==undefined && typeof input.instructionsNote!=='string')) throw new RegistryValidationError('Instruções inválidas ou limite de 100 beneficiários excedido.');
   const seenIds = new Set<string>();
   const seenDocs = new Set<string>();
   const normalized: NormalizedAllocation[] = [];
@@ -165,6 +167,7 @@ export function validateDistributionInput(
 
   for (let i = 0; i < input.allocations.length; i++) {
     const item = input.allocations[i]!;
+    if(!item||typeof item!=='object'||Array.isArray(item)||(item.beneficiaryId!==undefined&&typeof item.beneficiaryId!=='string')||(item.instructionNote!==undefined&&typeof item.instructionNote!=='string')||(item.unawareOfInvestment!==undefined&&typeof item.unawareOfInvestment!=='boolean'))throw new RegistryValidationError(`Beneficiário #${i+1}: estrutura de campos inválida.`);
     const syntheticName = assertSyntheticText(
       item.syntheticName,
       `nome do beneficiário #${i + 1}`
@@ -178,9 +181,9 @@ export function validateDistributionInput(
       `canal sintético do beneficiário #${i + 1}`
     );
 
-    if (!ALLOWED_JURISDICTIONS.has(item.residenceJurisdictionCode)) {
+    if (!allowedJurisdictions.has(item.residenceJurisdictionCode)) {
       throw new RegistryValidationError(
-        `Beneficiário #${i + 1}: jurisdição inválida (${String(item.residenceJurisdictionCode)}). Escolha LUMINA_A ou BRUMALIA_B.`,
+        `Beneficiário #${i + 1}: jurisdição inválida (${String(item.residenceJurisdictionCode)}). Escolha uma jurisdição cadastrada.`,
         { index: i }
       );
     }
@@ -250,7 +253,8 @@ export function validateDistributionInput(
     );
   }
 
-  if (input.trustedPersonIds) {
+  if (input.trustedPersonIds !== undefined) {
+    if(!Array.isArray(input.trustedPersonIds)||input.trustedPersonIds.length!==3||input.trustedPersonIds.some(id=>typeof id!=='string'||!id.trim()))throw new RegistryValidationError('Informe três pessoas de confiança válidas.');
     const uniqueWitnesses = new Set(input.trustedPersonIds);
     if (uniqueWitnesses.size !== 3) {
       throw new RegistryValidationError(

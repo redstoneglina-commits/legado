@@ -185,6 +185,7 @@ export interface FrozenRegistrySnapshot {
     fictitiousAge: number;
     percentage: string;
     unawareOfInvestment: boolean;
+    syntheticContactChannel?: string;
   }>;
   trustedPersons: Array<{
     witnessId: string;

@@ -1,0 +1,51 @@
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import { createHash } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import type { Pool } from 'pg';
+import { createDbPool, loadEnvFile } from '../src/db/client.js';
+import { migrateDown, migrateUp } from '../src/db/migrator.js';
+import { handleApiRequest } from '../src/server/apiRouter.js';
+import { cleanTestDemoSchemas, safeTestDatabaseUrl } from './testDatabase.js';
+import type { DemoSessionState } from '../src/demo/demoSessionService.js';
+loadEnvFile();
+const connection=safeTestDatabaseUrl();
+describe('Laboratório próprio: autenticação, cadastro, regras, contatos e evidências', {skip:!connection},()=>{
+ let pool:Pool;let server:Server;let origin:string;
+ before(async()=>{pool=createDbPool(connection);await cleanTestDemoSchemas(pool);await migrateDown(pool,undefined,100);await migrateUp(pool);server=createServer((req,res)=>{void handleApiRequest(pool,req,res);});await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));origin=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;});
+ after(async()=>{if(server)await new Promise<void>((r,j)=>server.close(e=>e?j(e):r()));await pool?.end();});
+ async function call<T>(method:string,path:string,token='',body?:unknown,status=200,context?:string):Promise<T>{const r=await fetch(origin+path,{method,headers:{'Content-Type':'application/json','x-demo-session-id':token,...(context?{'x-demo-context':context}:{})},body:body===undefined?undefined:JSON.stringify(body)});const data=await r.json();assert.equal(r.status,status,`${method} ${path}: ${JSON.stringify(data)}`);return data as T;}
+ it('cria conta persistente, isola dois espaços e permite jornada criada do zero',async()=>{
+   const credentials={alias:'banca_lab_1',password:'Senha-Ficticia-123',name:'Clara Horizonte',scenarioId:'familia-oliveira'};
+   const a=await call<DemoSessionState>('POST','/api/workspace/signup','',credentials,201);const token=a.sessionId;
+   assert.ok(a.isCustom);assert.match(token,/^lab_[a-f0-9]{64}$/);assert.equal(a.activeActor.actorId,'hold-lab');
+   const row=(await pool.query<{session_id:string;password_hash:string}>('SELECT session_id,password_hash FROM public.workspace_accounts WHERE alias=$1',[credentials.alias])).rows[0]!;
+   assert.ok(!row.password_hash.includes(credentials.password));await call('GET','/api/registry/structures',row.session_id,undefined,401);
+   await call('POST','/api/workspace/login','',{alias:credentials.alias,password:'Senha-Incorreta-123'},401);
+   const b=await call<DemoSessionState>('POST','/api/workspace/signup','',{...credentials,alias:'banca_lab_2',name:'Outro Titular'},201);
+   const structures=()=>call<{structures:unknown[]}>('GET','/api/registry/structures',token);
+   assert.equal((await structures()).structures.length,0);
+   await call('POST','/api/demo/switch-actor',token,{actorId:'ana-demo-01'});
+   await call('POST','/api/resources/rules',token,{code:'AURORA_C',name:'Aurora',hours:96,age:18,months:12,bps:350,mandatory:true,wallet:false},201);
+   await call('POST','/api/demo/switch-actor',token,{actorId:'hold-lab'});
+   await call('GET','/api/resources/people',token,undefined,409,'familia-oliveira:ana-demo-01:0');
+   const witnesses:string[]=[];
+   for(let i=0;i<3;i++){const p=await call<{id:string}>('POST','/api/resources/people',token,{name:`Pessoa Exemplo ${i}`,contact:`CANAL-TESTE-${i}`,role:'TRUSTED_PERSON',detail:'Contato fictício'},201);witnesses.push(p.id);}
+   const s=await call<{structureId:string}>('POST','/api/registry/structures',token,{jurisdictionCode:'AURORA_C',totalCredits:10000,investmentMonths:4},201);
+   await call('PUT',`/api/registry/structures/${s.structureId}/distribution`,token,{instructionsNote:'Distribuição fictícia',trustedPersonIds:witnesses,allocations:[{syntheticName:'Nina Horizonte',syntheticDocRef:'DOC-HORIZONTE',residenceJurisdictionCode:'AURORA_C',fictitiousAge:30,syntheticContactChannel:'CANAL-HORIZONTE',percentage:100,unawareOfInvestment:true}]});
+   assert.equal((await structures()).structures.length,1);assert.equal((await call<{structures:unknown[]}>('GET','/api/registry/structures',b.sessionId)).structures.length,0);
+   const session=await call<DemoSessionState>('GET','/api/demo/session',token);const beneficiary=session.scenario.actors.find(x=>x.role==='BENEFICIARY')!;assert.ok(beneficiary);
+   await call('POST','/api/resources/communication',token,{recipientId:beneficiary.actorId,topic:'CONTACT'},201);
+   await call('POST','/api/demo/switch-actor',token,{actorId:beneficiary.actorId});
+   const inbox=await call<{messages:{id:string;recipientId:string}[]}>('GET','/api/resources/communication',token);assert.equal(inbox.messages.length,1);assert.equal(inbox.messages[0]!.recipientId,beneficiary.actorId);await call('POST',`/api/resources/communication/${inbox.messages[0]!.id}/read`,token,{});
+   await call('POST','/api/demo/switch-actor',token,{actorId:'adv-demo-01'});
+   const c=await call<{id:string}>('POST','/api/cases',token,{structureId:s.structureId,declaredEventDate:new Date().toISOString().slice(0,10),notes:'Evento fictício'},201);
+   const text='DOCUMENTO FICTÍCIO - comunicação sintética de evento.';
+   const e=await call<{id:string}>('POST',`/api/cases/${c.id}/evidences`,token,{documentCode:'DOC-LAB-EVENTO',syntheticText:text},201);
+   const doc=await call<{content:string;sha256:string}>('GET',`/api/resources/documents/${e.id}`,token);assert.equal(doc.content,text);assert.equal(doc.sha256,createHash('sha256').update(text).digest('hex'));
+   await call('GET',`/api/resources/documents/${e.id}`,b.sessionId,undefined,404);
+   await call('POST','/api/workspace/logout',token,{});await call('GET','/api/demo/session',token,undefined,401);
+   const logged=await call<DemoSessionState>('POST','/api/workspace/login','',{alias:credentials.alias,password:credentials.password});assert.notEqual(logged.sessionId,token);assert.ok(logged.isCustom);assert.equal((await call<{structures:unknown[]}>('GET','/api/registry/structures',logged.sessionId)).structures.length,1);
+ });
+});

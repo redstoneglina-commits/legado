@@ -82,7 +82,8 @@ function handleDemoError(res: ServerResponse, error: unknown): void {
 export async function handleDemoRequest(
   pool: Pool,
   req: IncomingMessage,
-  res: ServerResponse
+  res: ServerResponse,
+  accessCredential?: string
 ): Promise<boolean> {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const path = url.pathname;
@@ -111,14 +112,14 @@ export async function handleDemoRequest(
         typeof body.scenarioId === 'string' ? body.scenarioId : undefined;
       // Somente scenarioId é aceito; nenhum dado pessoal do avaliador é armazenado
       const session = await enterDemoSession(pool, { scenarioId });
-      sendJson(res, 200, session);
+      sendJson(res, 200, session.isCustom && accessCredential ? {...session,sessionId:accessCredential} : session);
       return true;
     }
 
     if (method === 'GET' && path === '/api/demo/session') {
       const sessionId = getSessionHeader(req);
       const session = await restoreDemoSession(pool, sessionId);
-      sendJson(res, 200, session);
+      sendJson(res, 200, session.isCustom && accessCredential ? {...session,sessionId:accessCredential} : session);
       return true;
     }
 
@@ -127,7 +128,7 @@ export async function handleDemoRequest(
       const body = await readJsonBody(req);
       const actorId = typeof body.actorId === 'string' ? body.actorId : '';
       const session = await switchDemoActor(pool, sessionId, actorId);
-      sendJson(res, 200, session);
+      sendJson(res, 200, session.isCustom && accessCredential ? {...session,sessionId:accessCredential} : session);
       return true;
     }
 
@@ -137,7 +138,7 @@ export async function handleDemoRequest(
       const scenarioId =
         typeof body.scenarioId === 'string' ? body.scenarioId : '';
       const session = await switchDemoScenario(pool, sessionId, scenarioId);
-      sendJson(res, 200, session);
+      sendJson(res, 200, session.isCustom && accessCredential ? {...session,sessionId:accessCredential} : session);
       return true;
     }
 
@@ -149,14 +150,14 @@ export async function handleDemoRequest(
       const point = body.startingPoint ?? 'case-study';
       if (point !== 'registration' && point !== 'case-study') throw new DemoValidationError('Ponto inicial inválido.');
       const session = await resetDemoSession(pool, sessionId, scenarioId, point);
-      sendJson(res, 200, session);
+      sendJson(res, 200, session.isCustom && accessCredential ? {...session,sessionId:accessCredential} : session);
       return true;
     }
 
     if (method === 'POST' && path === '/api/demo/advance-clock') {
       const body = await readJsonBody(req);
       const session = await advanceDemoClock(pool, getSessionHeader(req), Number(body.hours));
-      sendJson(res, 200, session);
+      sendJson(res, 200, session.isCustom && accessCredential ? {...session,sessionId:accessCredential} : session);
       return true;
     }
 

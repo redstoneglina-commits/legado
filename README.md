@@ -1,6 +1,6 @@
 # Legado — Registros sucessórios
 
-**Versão 0.2.0 · Desafio D-6, Cartório digital · Hacklab Glina**
+**Versão 0.3.0 — candidata à validação de integração · Desafio D-6, Cartório digital · Hacklab Glina**
 
 O Legado organiza indicações de beneficiários, documentos sintéticos, confirmações independentes e decisões de sucessão em um processo auditável. A demonstração usa duas famílias e duas jurisdições fictícias para mostrar o que a tecnologia controla e quais decisões dependem de pessoas.
 
@@ -8,7 +8,10 @@ O Legado organiza indicações de beneficiários, documentos sintéticos, confir
 
 ## Experiência disponível
 
-- Entrada explícita na demonstração, sem formulário de senha fictício, com seleção de família e perfil.
+- Portal de entrada com famílias prontas, criação de espaço próprio e login persistente com usuário e senha de laboratório. As contas são privadas por espaço; a alternância de papéis continua uma simulação.
+- Diretório de pessoas, canais fictícios, fichas, mensagens neutras e atendimento assistido com protocolo.
+- Biblioteca de regras fictícias, tabela comparativa A/B, parâmetros da regra aplicada ao caso e cadastro de nova jurisdição pelo analista.
+- Biblioteca de documentos, modelos textuais baixáveis, anexação `.txt`, consulta por vínculo e hash SHA-256.
 - Sessão com dados privados por família, troca de perfil e reinício do próprio cenário. É possível explorar um estudo de caso ou começar pelo cadastro e percorrer a jornada inteira.
 - Cadastro de percentuais que somam 100%, instruções, três pessoas de confiança, histórico de versões e revogação antes da abertura do evento.
 - Comunicação manual do evento, documentos fictícios, conferência humana e notificações simuladas com consulta inicial neutra.
@@ -20,7 +23,7 @@ O painel mostra o estado persistido, o próximo passo e os papéis que podem agi
 
 ## Executar localmente
 
-Use Node.js **22.12 ou superior**; Node.js 24 é recomendado. É necessário um PostgreSQL e um usuário com permissão de criar schemas, pois cada sessão recebe uma área própria no banco.
+Use Node.js **22.12 ou superior**; Node.js 24 é recomendado. É necessário um PostgreSQL com conexão direta (no Neon, sem `-pooler`) e um usuário com permissão de criar schemas, pois cada sessão recebe uma área própria no banco.
 
 1. Extraia o ZIP e abra o terminal na pasta que contém `package.json`.
 2. Copie `.env.example` para `.env` e configure `DATABASE_URL`, `DEMO_MODE=true` e `APP_MODE=demo`.
@@ -32,7 +35,7 @@ npm run migrate:up
 npm run dev
 ```
 
-Abra `http://127.0.0.1:5173`. O comando `dev` inicia a API e a interface. As fixtures privadas são preparadas ao entrar na demonstração; `seed:demo` permanece disponível para manutenção e testes, mas não é uma etapa necessária para o uso comum da versão 0.2.
+Abra `http://127.0.0.1:5173`. O comando `dev` inicia a API e a interface. As fixtures privadas são preparadas ao entrar na demonstração; `seed:demo` permanece disponível para manutenção e testes, mas não é uma etapa necessária para o uso comum da versão 0.3.
 
 ## Verificar a entrega
 
@@ -43,7 +46,7 @@ npm test
 
 `check` executa os dois verificadores TypeScript e o build web. Para executar os testes de banco, configure `TEST_DATABASE_URL` para **outro banco descartável**, com nome `test_*` ou `*_test`. A suíte recria suas tabelas; sem essa variável, os testes de integração são ignorados. Não use a URL do banco da aplicação.
 
-Resultados e limites da verificação desta entrega estão em [docs/VALIDACAO.md](docs/VALIDACAO.md).
+Resultados e limites da verificação desta entrega estão em [docs/VALIDACAO_0.3.md](docs/VALIDACAO_0.3.md).
 
 ## Regras da demonstração
 
@@ -59,7 +62,9 @@ A jurisdição da estrutura determina prazo e penalidade; a residência do benef
 
 ## Documentação
 
-- [Atualização da versão 0.2](docs/ALTERACOES_0.2.md)
+- [Atualização da versão 0.3 e roteiro de aceitação](docs/ALTERACOES_0.3.md)
+- [Rastreabilidade do desafio D-6](docs/desafio/MATRIZ_D6.md)
+- [Histórico da versão 0.2](docs/ALTERACOES_0.2.md)
 - [Roteiro de demonstração e testes](docs/como-testar.md)
 - [Arquitetura](docs/arquitetura.md)
 - [Publicação na Vercel](docs/deploy-vercel.md)
@@ -67,4 +72,4 @@ A jurisdição da estrutura determina prazo e penalidade; a residência do benef
 - [Uso de IA no desenvolvimento](docs/uso-de-ia.md)
 - [Licenças e componentes](docs/licencas-e-componentes.md)
 
-A entrega foi preparada a partir do commit `1a7c9ecadd8b5c6ee5bc2f437e8143737420212d`. Este pacote não realiza push para o GitHub nem publica na Vercel. O produto é um protótipo educacional: não autentica identidades reais, não envia mensagens reais e não movimenta dinheiro.
+A entrega foi preparada a partir do commit `1a7c9ecadd8b5c6ee5bc2f437e8143737420212d`. Este pacote não realiza push para o GitHub nem publica na Vercel. O produto é um protótipo educacional: autentica credenciais de laboratório, não identidades reais, não envia mensagens reais e não movimenta dinheiro.

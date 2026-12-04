@@ -12,17 +12,17 @@ export async function assertStructureAccess(db: Db, structureId: string, actor: 
   if (!res.rows[0]) throw new EntityNotFoundError('Estrutura não encontrada.');
   if (STAFF.has(actor.role) || (actor.role === 'HOLDER' && res.rows[0].holder_id === actor.actorId)) return;
   if (actor.role === 'BENEFICIARY') {
-    const linked = await db.query(`SELECT 1 FROM registry_allocations a JOIN registry_versions v ON v.id=a.registry_version_id WHERE v.structure_id=$1 AND a.beneficiary_id=$2 LIMIT 1`, [structureId,actor.actorId]);
+    const linked = await db.query(`SELECT 1 FROM registry_allocations a JOIN registry_versions v ON v.id=a.registry_version_id WHERE v.structure_id=$1 AND a.beneficiary_id=$2 AND v.status IN ('ACTIVE','FROZEN_FOR_CASE') LIMIT 1`, [structureId,actor.actorId]);
     if (linked.rows[0]) return;
   }
   if (actor.role === 'TRUSTED_PERSON') {
-    const linked = await db.query(`SELECT 1 FROM registry_trusted_persons t JOIN registry_versions v ON v.id=t.registry_version_id WHERE v.structure_id=$1 AND t.trusted_person_id=$2 LIMIT 1`, [structureId,actor.actorId]);
+    const linked = await db.query(`SELECT 1 FROM registry_trusted_persons t JOIN registry_versions v ON v.id=t.registry_version_id WHERE v.structure_id=$1 AND t.trusted_person_id=$2 AND v.status IN ('ACTIVE','FROZEN_FOR_CASE') LIMIT 1`, [structureId,actor.actorId]);
     if (linked.rows[0]) return;
   }
   if (actor.role === 'GUARDIAN') {
     const linked = await db.query(`SELECT 1 FROM guardian_links g JOIN succession_cases c ON c.id=g.case_id WHERE c.structure_id=$1 AND g.guardian_id=$2 LIMIT 1`, [structureId,actor.actorId]);
     if (linked.rows[0]) return;
-    const designated=await db.query(`SELECT 1 FROM beneficiary_guardian_designations g JOIN registry_allocations a ON a.beneficiary_id=g.beneficiary_id JOIN registry_versions v ON v.id=a.registry_version_id WHERE v.structure_id=$1 AND g.guardian_id=$2 LIMIT 1`,[structureId,actor.actorId]);
+    const designated=await db.query(`SELECT 1 FROM beneficiary_guardian_designations g JOIN registry_allocations a ON a.beneficiary_id=g.beneficiary_id JOIN registry_versions v ON v.id=a.registry_version_id WHERE v.structure_id=$1 AND g.guardian_id=$2 AND v.status IN ('ACTIVE','FROZEN_FOR_CASE') AND NOT EXISTS(SELECT 1 FROM beneficiary_claims cl JOIN succession_cases sc ON sc.id=cl.case_id JOIN guardian_links gl ON gl.claim_id=cl.id WHERE sc.structure_id=v.structure_id AND cl.beneficiary_id=g.beneficiary_id AND gl.guardian_id<>g.guardian_id) LIMIT 1`,[structureId,actor.actorId]);
     if(designated.rows[0]) return;
   }
   throw new PermissionDeniedError('Este perfil não possui vínculo com a estrutura solicitada.');
@@ -39,7 +39,7 @@ export async function assertCaseAccess(db: Db, caseId: string, actor: DomainActo
   if(actor.role==='GUARDIAN') {
     const linked=await db.query('SELECT 1 FROM guardian_links WHERE case_id=$1 AND guardian_id=$2 LIMIT 1',[caseId,actor.actorId]);
     if(linked.rows[0]) return;
-    const designated=await db.query(`SELECT 1 FROM beneficiary_guardian_designations WHERE guardian_id=$1 AND beneficiary_id=ANY($2::text[]) LIMIT 1`,[actor.actorId,row.frozen_snapshot.allocations.map(a=>a.beneficiaryId)]);
+    const designated=await db.query(`SELECT 1 FROM beneficiary_guardian_designations WHERE guardian_id=$1 AND beneficiary_id=ANY($2::text[]) AND NOT EXISTS(SELECT 1 FROM beneficiary_claims cl JOIN guardian_links gl ON gl.claim_id=cl.id WHERE cl.case_id=$3 AND cl.beneficiary_id=beneficiary_guardian_designations.beneficiary_id AND gl.guardian_id<>$1) LIMIT 1`,[actor.actorId,row.frozen_snapshot.allocations.map(a=>a.beneficiaryId),caseId]);
     if(designated.rows[0]) return;
   }
   throw new PermissionDeniedError('Este perfil não possui vínculo com o caso solicitado.');
@@ -54,7 +54,7 @@ export async function assertClaimAccess(db:Db,claimId:string,actor:DomainActor,o
     if(actor.role==='GUARDIAN') {
       const linked=await db.query<{validation_status:string}>('SELECT validation_status FROM guardian_links WHERE claim_id=$1 AND guardian_id=$2',[claimId,actor.actorId]);
       allowed=Boolean(linked.rows[0]) && (!options.requireVerifiedGuardian || linked.rows[0]?.validation_status==='HUMAN_VERIFIED');
-      if(!allowed&&!options.requireVerifiedGuardian){
+      if(!allowed&&!options.requireVerifiedGuardian&&!(await db.query('SELECT 1 FROM guardian_links WHERE claim_id=$1',[claimId])).rows.length){
         const designated=await db.query('SELECT 1 FROM beneficiary_guardian_designations WHERE beneficiary_id=$1 AND guardian_id=$2',[row.beneficiary_id,actor.actorId]);
         allowed=Boolean(designated.rows[0]);
       }

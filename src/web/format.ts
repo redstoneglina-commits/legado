@@ -20,6 +20,7 @@ const labels: Record<string, string> = {
   SENT_SIMULATED: 'Envio simulado', DELIVERED_SIMULATED: 'Entrega simulada', FAILED_SIMULATED: 'Falha simulada',
   SUCCESS: 'Registrado', DENIED: 'Acesso negado', ERROR: 'Erro',
   SIMULATED_MATCH: 'Correspondência simulada', SIMULATED_NO_MATCH: 'Divergência simulada', SIMULATED_REVIEW: 'Revisão simulada necessária',
+  CONTACT_MESSAGE_RECORDED: 'Comunicação interna registrada', SYNTHETIC_CONTACT_CREATED: 'Contato fictício cadastrado', JURISDICTION_RULE_REGISTERED: 'Nova regra de jurisdição registrada', SYNTHETIC_STRUCTURE_CREATED: 'Estrutura fictícia cadastrada', GUARDIAN_DESIGNATED: 'Representante indicado pelo titular', SYNTHETIC_RECORD_CREATED: 'Registro fictício criado', SYNTHETIC_COMMUNICATION: 'Comunicação interna simulada',
   DEMO_FIXTURE_SEEDED: 'Cenário de demonstração preparado', DEMO_CLOCK_ADVANCED: 'Relógio da demonstração avançado',
   CASE_OPENED: 'Caso aberto', SUCCESSION_CASE_OPENED: 'Evento comunicado e registro preservado', EVENT_EVIDENCE_SUBMITTED: 'Documento do evento apresentado',
   EVENT_EVIDENCE_REVIEWED: 'Documento do evento conferido', BENEFICIARIES_NOTIFIED_SIMULATED: 'Comunicação simulada registrada',

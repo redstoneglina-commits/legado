@@ -1,3 +1,4 @@
+import { expectedContextHeaders } from './demoClient.js';
 export interface SuccessionCaseSummary {
   id: string;
   structureId: string;
@@ -21,7 +22,7 @@ async function requestCasesApi<T>(
     ...options,
     headers: {
       'Content-Type': 'application/json',
-      'x-demo-session-id': sessionId,
+      'x-demo-session-id': sessionId, ...expectedContextHeaders(),
       ...(options.headers as Record<string, string> | undefined),
     },
   });

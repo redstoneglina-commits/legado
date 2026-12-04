@@ -1,3 +1,4 @@
+import { storeSyntheticDocument, validateSyntheticText } from '../documents/syntheticDocument.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import type { ActorRole } from '../db/types.js';
@@ -36,6 +37,8 @@ export async function submitGuardianRepresentation(
   }
 
   if(actor.role==='GUARDIAN' && actor.actorId!==input.guardianId) throw new PermissionDeniedError('O representante não pode enviar evidência em nome de outra pessoa.');
+  const content=validateSyntheticText(input.syntheticText);
+  validateSyntheticText(input.syntheticDocCode,120);
   const correlationId = input.correlationId ?? `corr-grd-${randomUUID()}`;
   const evidenceId = `evd-grd-${randomUUID().slice(0, 10)}`;
   const linkId = `grd-link-${randomUUID().slice(0, 10)}`;
@@ -59,6 +62,7 @@ export async function submitGuardianRepresentation(
     if (!claim) {
       throw new EntityNotFoundError(`Solicitação ${input.claimId} não encontrada.`);
     }
+    if (!['IDENTITY_VERIFIED','GUARDIAN_REVIEW_PENDING'].includes(claim.state)) throw new PreconditionFailedError('A representação só pode ser apresentada durante a revisão da identidade e guarda. Operações autorizadas ou concluídas exigem tratamento humano.');
     if (!claim.is_minor_at_open) {
       throw new PreconditionFailedError(
         'Representação de guardião aplica-se apenas a beneficiário menor de idade.'
@@ -87,14 +91,15 @@ export async function submitGuardianRepresentation(
       ]
     );
 
-    await client.query(
+    await storeSyntheticDocument(client,evidenceId,content);
+    const linkResult = await client.query<{id:string}>(
       `INSERT INTO guardian_links (
          id, case_id, claim_id, beneficiary_id, guardian_id, evidence_id, validation_status
        ) VALUES ($1,$2,$3,$4,$5,$6,'PENDING')
        ON CONFLICT (claim_id) DO UPDATE SET
          guardian_id = EXCLUDED.guardian_id,
          evidence_id = EXCLUDED.evidence_id,
-         validation_status = 'PENDING'`,
+         validation_status = 'PENDING', verified_by_actor_id=NULL, verified_at=NULL RETURNING id`,
       [linkId, claim.case_id, claim.id, claim.beneficiary_id, input.guardianId, evidenceId]
     );
 
@@ -117,7 +122,7 @@ export async function submitGuardianRepresentation(
         actorRole: actor.role,
         action: 'GUARDIAN_REPRESENTATION_SUBMITTED',
         entityType: 'guardian_links',
-        entityId: linkId,
+        entityId: linkResult.rows[0]!.id,
         newState: 'PENDING',
         correlationId,
         outcome: 'SUCCESS',
@@ -126,7 +131,7 @@ export async function submitGuardianRepresentation(
       });
     }
 
-    return { guardianLinkId: linkId, evidenceId, validationStatus: 'PENDING' };
+    return { guardianLinkId: linkResult.rows[0]!.id, evidenceId, validationStatus: 'PENDING' };
   });
 }
 
@@ -181,6 +186,7 @@ export async function reviewGuardianRepresentation(
     ]);
     const claim = claimRes.rows[0]!;
 
+    if (claim.state !== 'GUARDIAN_REVIEW_PENDING' || link.validation_status !== 'PENDING') throw new PreconditionFailedError('A representação não está aguardando revisão.');
     if (input.decision === 'HUMAN_VERIFIED') {
       await client.query(
         `UPDATE guardian_links

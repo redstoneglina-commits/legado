@@ -336,13 +336,11 @@ export async function createPreEventStructure(
 ): Promise<{ structureId: string; structureCode: string }> {
   assertCanEditRegistry(actor.role);
 
-  if (input.jurisdictionCode !== 'LUMINA_A' && input.jurisdictionCode !== 'BRUMALIA_B') {
-    throw new RegistryValidationError('Jurisdição da estrutura deve ser LUMINA_A ou BRUMALIA_B.');
-  }
-  if (typeof input.totalCredits !== 'number' || !Number.isFinite(input.totalCredits) || input.totalCredits <= 0) {
+  if (!(await pool.query('SELECT 1 FROM jurisdiction_rule_sets WHERE jurisdiction_code=$1 AND is_active=TRUE',[input.jurisdictionCode])).rows.length) throw new RegistryValidationError('Jurisdição da estrutura não cadastrada.');
+  if (typeof input.totalCredits !== 'number' || !Number.isFinite(input.totalCredits) || input.totalCredits < 0.01 || input.totalCredits > 1_000_000_000_000) {
     throw new RegistryValidationError('Valor total fictício deve ser maior que zero.');
   }
-  if (!Number.isInteger(input.investmentMonths) || input.investmentMonths < 0) {
+  if (!Number.isInteger(input.investmentMonths) || input.investmentMonths < 0 || input.investmentMonths > 1200) {
     throw new RegistryValidationError('Tempo de investimento em meses deve ser inteiro >= 0.');
   }
 
@@ -361,7 +359,8 @@ export async function createPreEventStructure(
   const structureId = `str-pre-${randomUUID().slice(0, 8)}`;
   const structureCode = `EST-PRE-${randomUUID().slice(0, 6).toUpperCase()}`;
 
-  await pool.query(
+  await withTransaction(pool,async client=>{
+  await client.query(
     `INSERT INTO structures (
        id, holder_id, structure_code, jurisdiction_code, total_credits, investment_months
      ) VALUES ($1, $2, $3, $4, $5, $6)`,
@@ -375,6 +374,8 @@ export async function createPreEventStructure(
     ]
   );
 
+  await recordAuditEvent(client,{actorId:actor.actorId,actorRole:actor.role,action:'SYNTHETIC_STRUCTURE_CREATED',entityType:'structures',entityId:structureId,correlationId:`corr-str-${randomUUID()}`,outcome:'SUCCESS',reasonCode:'SYNTHETIC_RECORD_CREATED',metadata:{structureCode,jurisdictionCode:input.jurisdictionCode}});
+  });
   return { structureId, structureCode };
 }
 
@@ -442,7 +443,8 @@ export async function saveValidDistribution(
     }
 
     // Validação rigorosa no domínio antes de qualquer escrita
-    const validated = validateDistributionInput(input, structureRow.holder_id);
+    const rules=await client.query<{jurisdiction_code:string}>('SELECT DISTINCT jurisdiction_code FROM jurisdiction_rule_sets WHERE is_active=TRUE');
+    const validated = validateDistributionInput(input, structureRow.holder_id,new Set(rules.rows.map(r=>r.jurisdiction_code)));
 
     const activeVersionRes = await client.query<{
       id: string;
@@ -493,10 +495,8 @@ export async function saveValidDistribution(
       });
     }
 
-    const trustedIds = await resolveDefaultTrustedPersons(
-      client,
-      input.trustedPersonIds
-    );
+    const existingTrusted = currentActive ? (await client.query<{trusted_person_id:string}>('SELECT trusted_person_id FROM registry_trusted_persons WHERE registry_version_id=$1 ORDER BY slot_order',[currentActive.id])).rows.map(r=>r.trusted_person_id) : [];
+    const trustedIds = await resolveDefaultTrustedPersons(client,input.trustedPersonIds??(existingTrusted.length===3?existingTrusted as [string,string,string]:undefined));
 
     const newVersionId = `reg-${randomUUID().slice(0, 12)}`;
     await client.query(

@@ -1,3 +1,4 @@
+import { storeSyntheticDocument, validateSyntheticText } from '../documents/syntheticDocument.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import type { ActorRole, IntegrityStatus, ValidationStatus } from '../db/types.js';
@@ -107,7 +108,9 @@ export async function submitSyntheticEventEvidence(
     );
   }
 
-  const computedHash = computeSyntheticHash(input.syntheticText.trim());
+  const content=validateSyntheticText(input.syntheticText);
+  validateSyntheticText(input.documentCode,120);
+  const computedHash = computeSyntheticHash(content);
   const declaredHash = input.declaredHash?.trim() || computedHash;
   const isConsistent = declaredHash === computedHash;
   const integrityStatus: IntegrityStatus = isConsistent ? 'VERIFIED' : 'DIVERGENT';
@@ -152,6 +155,7 @@ export async function submitSyntheticEventEvidence(
       ]
     );
 
+    await storeSyntheticDocument(client,evidenceId,content);
     await recordAuditEvent(client, {
       caseId: input.caseId,
       actorId: actor.actorId,

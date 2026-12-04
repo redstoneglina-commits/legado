@@ -308,6 +308,7 @@ export async function handleCasesRequest(
             claimId: typeof body.claimId === 'string' ? body.claimId : undefined,
             category: typeof body.category === 'string' ? body.category : '',
             reason: typeof body.reason === 'string' ? body.reason : '',
+            syntheticText: typeof body.syntheticText==='string'?body.syntheticText:undefined,
             evidenceRef:
               typeof body.evidenceRef === 'string' ? body.evidenceRef : undefined,
           },

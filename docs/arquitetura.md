@@ -1,3 +1,5 @@
+> Atualização 0.3: autenticação de espaço de laboratório, diretório, comunicação interna, documentos textuais e regras cadastráveis foram acrescentados. Consulte [ALTERACOES_0.3.md](ALTERACOES_0.3.md). O modelo de atores simulados não equivale a identidades reais.
+
 # Arquitetura — Legado 0.2
 
 O Legado usa React e Vite na interface, TypeScript na API e nos serviços de domínio, e PostgreSQL para persistência. A decisão de permitir uma operação fica no servidor.

@@ -1,4 +1,4 @@
--- LEGADO 0.2.0 — atualização do banco da demonstração existente.
+-- LEGADO 0.3.0 — atualização do banco da demonstração existente.
 -- Execute no editor SQL do PostgreSQL configurado em DATABASE_URL.
 -- Pré-requisito: migrations originais 001 a 005 já aplicadas.
 -- Este arquivo é idempotente, transacional e não apaga os dados existentes.
@@ -110,6 +110,89 @@ $legado_sql_008$;
     INSERT INTO public.schema_migrations(version) VALUES ('008_rule_version_protection');
   END IF;
 END $legado_migration_008$;
+
+-- 009_workspace_accounts.sql
+DO $legado_migration_009$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '009_workspace_accounts') THEN
+    EXECUTE $legado_sql_009$
+-- Public control plane only; excluded from private schema creation.
+ALTER TABLE demo_sessions ADD COLUMN IF NOT EXISTS workspace_name TEXT;
+CREATE TABLE IF NOT EXISTS workspace_accounts (
+  alias TEXT PRIMARY KEY CHECK (alias ~ '^[a-z0-9_-]{3,40}$'),
+  session_id TEXT NOT NULL UNIQUE REFERENCES demo_sessions(id) ON DELETE CASCADE,
+  password_hash TEXT NOT NULL,
+  failed_attempts INTEGER NOT NULL DEFAULT 0,
+  locked_until TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS workspace_tokens (
+  token_hash TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES workspace_accounts(session_id) ON DELETE CASCADE,
+  expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_workspace_tokens_session ON workspace_tokens(session_id);
+
+$legado_sql_009$;
+    INSERT INTO public.schema_migrations(version) VALUES ('009_workspace_accounts');
+  END IF;
+END $legado_migration_009$;
+
+-- 010_synthetic_documents.sql
+DO $legado_migration_010$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '010_synthetic_documents') THEN
+    EXECUTE $legado_sql_010$
+-- Text only; no real documents, biometrics or object storage.
+CREATE TABLE IF NOT EXISTS synthetic_documents (
+  evidence_id TEXT PRIMARY KEY REFERENCES evidences(id) ON DELETE RESTRICT,
+  content TEXT NOT NULL CHECK (length(content) BETWEEN 1 AND 12000),
+  sha256 TEXT NOT NULL CHECK (sha256 ~ '^[a-f0-9]{64}$'),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+$legado_sql_010$;
+    INSERT INTO public.schema_migrations(version) VALUES ('010_synthetic_documents');
+  END IF;
+END $legado_migration_010$;
+
+-- 011_scenario_clock.sql
+DO $legado_migration_011$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '011_scenario_clock') THEN
+    EXECUTE $legado_sql_011$
+-- Public control plane: clocks for each scenario are independent.
+ALTER TABLE demo_instances ADD COLUMN IF NOT EXISTS clock_offset_hours INTEGER NOT NULL DEFAULT 0 CHECK (clock_offset_hours BETWEEN 0 AND 8760);
+-- Preserve the clock previously shared by already existing scenarios during the upgrade.
+UPDATE demo_instances i SET clock_offset_hours=s.clock_offset_hours FROM demo_sessions s WHERE s.id=i.session_id;
+
+$legado_sql_011$;
+    INSERT INTO public.schema_migrations(version) VALUES ('011_scenario_clock');
+  END IF;
+END $legado_migration_011$;
+
+-- 012_contact_messages.sql
+DO $legado_migration_012$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '012_contact_messages') THEN
+    EXECUTE $legado_sql_012$
+-- Simulated internal mailbox only; never sends messages to real channels.
+CREATE TABLE IF NOT EXISTS contact_messages (
+  id TEXT PRIMARY KEY,
+  sender_id TEXT NOT NULL,
+  sender_role TEXT NOT NULL,
+  recipient_id TEXT NOT NULL,
+  recipient_role TEXT NOT NULL,
+  topic TEXT NOT NULL CHECK (topic IN ('ASSISTED','ORIENTATION','CONTACT','REVIEW','RECEIVED')),
+  protocol_code TEXT NOT NULL UNIQUE,
+  body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 1000),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  read_at TIMESTAMPTZ,
+  CHECK (sender_id <> recipient_id)
+);
+CREATE INDEX IF NOT EXISTS contact_messages_recipient_idx ON contact_messages(recipient_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS contact_messages_sender_idx ON contact_messages(sender_id,created_at DESC);
+
+$legado_sql_012$;
+    INSERT INTO public.schema_migrations(version) VALUES ('012_contact_messages');
+  END IF;
+END $legado_migration_012$;
 
 COMMIT;
 -- Atualização concluída. As sessões privadas serão criadas ao entrar na demonstração.

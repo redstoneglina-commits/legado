@@ -1,3 +1,4 @@
+import { storeSyntheticDocument, validateSyntheticText } from '../documents/syntheticDocument.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import type { ActorRole } from '../db/types.js';
@@ -33,6 +34,7 @@ export async function submitSimulatedIdentityProof(
     claimId: string;
     syntheticDocCode: string;
     bondProofRef: string;
+    syntheticText?: string;
     simulatedFaceResult: SimulatedFaceResult;
     correlationId?: string;
   },
@@ -55,10 +57,12 @@ export async function submitSimulatedIdentityProof(
   }
 
   if (!['SIMULATED_MATCH','SIMULATED_NO_MATCH','SIMULATED_REVIEW'].includes(input.simulatedFaceResult)) throw new PreconditionFailedError('Resultado de identidade simulado inválido.');
+  validateSyntheticText(input.syntheticDocCode,120); validateSyntheticText(input.bondProofRef,120);
+  const content=validateSyntheticText(input.syntheticText??`DOCUMENTO FICTÍCIO — NÃO VÁLIDO\nIdentidade: ${input.syntheticDocCode}\nVínculo: ${input.bondProofRef}`);
   const correlationId = input.correlationId ?? `corr-id-${randomUUID()}`;
   const evidenceId = `evd-id-${randomUUID().slice(0, 10)}`;
   const hash = `demo-sha256-${createHash('sha256')
-    .update(`${input.syntheticDocCode}:${input.bondProofRef}`)
+    .update(content)
     .digest('hex')
     .slice(0, 16)}`;
 
@@ -116,6 +120,7 @@ export async function submitSimulatedIdentityProof(
       ]
     );
 
+    await storeSyntheticDocument(client,evidenceId,content);
     return {
       evidenceId,
       claimState: tr.newState,

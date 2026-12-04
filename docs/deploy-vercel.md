@@ -17,9 +17,9 @@ npm ci
 npm run migrate:up
 ```
 
-Para um banco existente com 001–005, a alternativa é executar `ATUALIZAR_BANCO.sql` no editor SQL do provedor. O script aplica 006–008 e registra essas versões; para instalação vazia, use o migrador completo.
+Para um banco existente com 001–005, a alternativa é executar `ATUALIZAR_BANCO.sql` no editor SQL do provedor. O script aplica 006–012 e registra essas versões; para instalação vazia, use o migrador completo.
 
-A aplicação precisa de um usuário PostgreSQL que possa criar schemas privados e seus objetos. A função web não depende de um banco de teste. Não configure `TEST_DATABASE_URL` no ambiente público para executar a suíte.
+Antes da atualização, crie uma branch de teste no Neon ou faça backup. Use conexão direta (hostname sem `-pooler`), pois a arquitetura depende de locks e search_path de sessão. A aplicação precisa de um usuário PostgreSQL que possa criar schemas privados e seus objetos. A função web não depende de um banco de teste. Não configure `TEST_DATABASE_URL` no ambiente público para executar a suíte.
 
 ## 3. Confira o projeto Vercel
 
@@ -30,7 +30,7 @@ A aplicação precisa de um usuário PostgreSQL que possa criar schemas privados
 | Install Command | `npm ci` |
 | Build Command | `npm run build:web` |
 | Output Directory | `dist/web` |
-| `DATABASE_URL` | Conexão PostgreSQL usada pela demonstração |
+| `DATABASE_URL` | Conexão PostgreSQL direta da demonstração, sem `-pooler` |
 | `DEMO_MODE` | `true` |
 | `APP_MODE` | `demo` |
 
@@ -58,7 +58,7 @@ Após conferir a lista, um operador pode solicitar a exclusão das instâncias i
 npm run demo:cleanup -- --apply --older-than-hours 168
 ```
 
-O limite mínimo é 24 horas; o padrão é 168. O script não está agendado automaticamente. Ele deve usar a conexão de demonstração correspondente ao ambiente a ser mantido.
+O limite mínimo é 24 horas; o padrão é 168. O script não está agendado automaticamente e não exclui espaços próprios com credenciais. Defina uma política explícita de retenção e manutenção desses espaços. O limite padrão de novas sessões prontas é 250 (`MAX_DEMO_SESSIONS`) e o de espaços próprios é 100 (`MAX_WORKSPACES`); chegar ao limite exige manutenção ou configuração responsável. Ele deve usar a conexão de demonstração correspondente ao ambiente a ser mantido.
 
 ## Problemas comuns
 
