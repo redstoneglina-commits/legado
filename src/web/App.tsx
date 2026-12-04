@@ -17,7 +17,7 @@ import { AuditTrailPanel } from './components/AuditTrailPanel.js';
 import { BeneficiaryRegistryPanel } from './components/BeneficiaryRegistryPanel.js';
 import { BeneficiaryClaimPanel } from './components/BeneficiaryClaimPanel.js';
 import { SuccessionCasesPanel } from './components/SuccessionCasesPanel.js';
-import { DemoAccessGate } from './components/DemoAccessGate.js';
+import { LoginScreen } from './components/LoginScreen.js';
 import { DemoSessionBar } from './components/DemoSessionBar.js';
 import {
   EmptyState,
@@ -37,6 +37,24 @@ const BASE_NAV_ITEMS: readonly NavItem[] = [
   { id: 'payout', label: 'Execução Simulada' },
   { id: 'audit', label: 'Auditoria' },
 ];
+
+const ROLE_NAV_ACCESS: Record<string, readonly string[]> = {
+  HOLDER: ['overview', 'registry', 'cases', 'audit'],
+  BENEFICIARY: ['overview', 'claim', 'cases'],
+  TRUSTED_PERSON: ['overview', 'cases'],
+  GUARDIAN: ['overview', 'claim', 'cases'],
+  COMPLIANCE: ['overview', 'cases', 'compliance', 'audit'],
+  EXECUTOR: ['overview', 'cases', 'payout', 'audit'],
+  AUDITOR: ['overview', 'cases', 'audit'],
+};
+
+function getNavItemsForRole(role: string): readonly NavItem[] {
+  const allowed = ROLE_NAV_ACCESS[role];
+  if (!allowed) {
+    return BASE_NAV_ITEMS;
+  }
+  return BASE_NAV_ITEMS.filter((item) => allowed.includes(item.id));
+}
 
 export function App() {
   const [activeNav, setActiveNav] = useState<string>('overview');
@@ -82,12 +100,16 @@ export function App() {
     void bootstrap();
   }, []);
 
-  async function handleEnterDemo() {
+  async function handleLogin(actorId?: string) {
     setBusy(true);
     setErrorMessage(null);
     try {
-      const created = await enterDemo(selectedScenarioId);
+      let created = await enterDemo(selectedScenarioId);
+      if (actorId && actorId !== created.activeActor.actorId) {
+        created = await switchActor(created.sessionId, actorId);
+      }
       setSession(created);
+      setActiveNav('overview');
     } catch (error) {
       setErrorMessage(
         error instanceof Error
@@ -154,95 +176,140 @@ export function App() {
     setActiveNav('overview');
   }
 
+  if (loading) {
+    return (
+      <div className="login-page">
+        <div className="proto-banner" role="note">
+          Protótipo Educacional — Ambiente de Demonstração com Dados Sintéticos (Sem Validade Jurídica ou Financeira Real)
+        </div>
+        <main className="login-main">
+          <LoadingState label="Carregando ambiente Cartório Digital..." />
+        </main>
+      </div>
+    );
+  }
+
+  if (!session) {
+    if (scenarios.length === 0) {
+      return (
+        <div className="login-page">
+          <main className="login-main">
+            <ErrorState
+              message={
+                errorMessage ??
+                'Catálogo de demonstração indisponível no momento.'
+              }
+              onRetry={() => void bootstrap()}
+            />
+          </main>
+        </div>
+      );
+    }
+
+    return (
+      <LoginScreen
+        scenarios={scenarios}
+        selectedScenarioId={selectedScenarioId}
+        onSelectScenario={setSelectedScenarioId}
+        onLogin={(actorId) => void handleLogin(actorId)}
+        busy={busy}
+        errorMessage={errorMessage}
+      />
+    );
+  }
+
+  const navItems = getNavItemsForRole(session.activeActor.role);
+  const effectiveNav = navItems.some((item) => item.id === activeNav)
+    ? activeNav
+    : 'overview';
   const activeItem =
-    BASE_NAV_ITEMS.find((item) => item.id === activeNav) ?? BASE_NAV_ITEMS[0]!;
+    navItems.find((item) => item.id === effectiveNav) ?? navItems[0]!;
 
   return (
     <AppShell
-      navItems={BASE_NAV_ITEMS}
-      activeNavId={activeNav}
+      navItems={navItems}
+      activeNavId={effectiveNav}
       onSelectNav={setActiveNav}
       topSlot={
-        session ? (
-          <DemoSessionBar
-            session={session}
-            scenarios={scenarios}
-            busy={busy}
-            onSwitchScenario={handleSwitchScenario}
-            onSwitchActor={handleSwitchActor}
-            onReset={handleReset}
-            onExit={handleExitDemo}
-          />
-        ) : null
+        <DemoSessionBar
+          session={session}
+          scenarios={scenarios}
+          busy={busy}
+          onSwitchScenario={handleSwitchScenario}
+          onSwitchActor={handleSwitchActor}
+          onReset={handleReset}
+          onExit={handleExitDemo}
+        />
       }
     >
-      {loading ? (
-        <LoadingState label="Preparando cenários de demonstração sintéticos..." />
-      ) : !session ? (
-        scenarios.length > 0 ? (
-          <DemoAccessGate
-            scenarios={scenarios}
-            selectedScenarioId={selectedScenarioId}
-            onSelectScenario={setSelectedScenarioId}
-            onEnterDemo={handleEnterDemo}
-            entering={busy}
-            errorMessage={errorMessage}
-          />
-        ) : (
-          <ErrorState
-            message={
-              errorMessage ??
-              'Catálogo de demonstração indisponível no momento.'
-            }
-            onRetry={() => void bootstrap()}
-          />
-        )
+      {errorMessage ? (
+        <ErrorState
+          message={errorMessage}
+          onRetry={() => setErrorMessage(null)}
+        />
+      ) : null}
+
+      <LinaHelperSlot
+        pose="explicando"
+        title={`Sessão ativa: ${session.activeActor.label} (${session.activeActor.roleLabel})`}
+        message={`${session.scenario.title} · ${session.scenario.jurisdictionLabel}. ${session.activeActor.summary}.`}
+      />
+
+      {effectiveNav === 'overview' ? (
+        <SectionCard
+          title="Visão Geral do Caso"
+          description={`${session.scenario.headline} · ${session.scenario.jurisdictionLabel}`}
+          badge={<StatusBadge tone="info">{session.activeActor.roleLabel}</StatusBadge>}
+        >
+          <div className="overview-kpi-grid">
+            <div className="overview-kpi-card">
+              <p className="overview-kpi-label">Perfil Conectado</p>
+              <p className="overview-kpi-value">{session.activeActor.label}</p>
+            </div>
+            <div className="overview-kpi-card">
+              <p className="overview-kpi-label">Jurisdição</p>
+              <p className="overview-kpi-value">{session.scenario.jurisdictionLabel}</p>
+            </div>
+            <div className="overview-kpi-card">
+              <p className="overview-kpi-label">Módulos Liberados</p>
+              <p className="overview-kpi-value">{navItems.length} áreas</p>
+            </div>
+          </div>
+          <ul>
+            {session.scenario.highlights.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </SectionCard>
+      ) : effectiveNav === 'registry' ? (
+        <BeneficiaryRegistryPanel
+          sessionId={session.sessionId}
+          activeRole={session.activeActor.role}
+          scenarioJurisdiction={session.scenario.jurisdictionCode}
+        />
+      ) : effectiveNav === 'cases' ? (
+        <SuccessionCasesPanel
+          sessionId={session.sessionId}
+          activeRole={session.activeActor.role}
+        />
+      ) : effectiveNav === 'claim' ? (
+        <BeneficiaryClaimPanel sessionId={session.sessionId} />
+      ) : effectiveNav === 'audit' ? (
+        <AuditTrailPanel
+          sessionId={session.sessionId}
+          activeRole={session.activeActor.role}
+        />
       ) : (
-        <>
-          {errorMessage ? (
-            <ErrorState
-              message={errorMessage}
-              onRetry={() => setErrorMessage(null)}
-            />
-          ) : null}
-
-          <LinaHelperSlot
-            pose="explicando"
-            title={`Simulação ativa: ${session.scenario.title}`}
-            message={`Você está visualizando o protótipo como ${session.activeActor.label} (${session.activeActor.roleLabel}). ${session.activeActor.summary}.`}
+        <SectionCard
+          title={activeItem.label}
+          description={`${session.scenario.headline} · ${session.scenario.jurisdictionLabel}`}
+          badge={<StatusBadge tone="info">{session.activeActor.roleLabel}</StatusBadge>}
+        >
+          <EmptyState
+            title={`Módulo ${activeItem.label}`}
+            description="Selecione uma das ações disponíveis no menu lateral para operar este fluxo."
           />
-
-          {activeNav === 'registry' ? (
-            <BeneficiaryRegistryPanel
-              sessionId={session.sessionId}
-              activeRole={session.activeActor.role}
-              scenarioJurisdiction={session.scenario.jurisdictionCode}
-            />
-          ) : activeNav === 'cases' ? (
-            <SuccessionCasesPanel
-              sessionId={session.sessionId}
-              activeRole={session.activeActor.role}
-            />
-          ) : activeNav === 'claim' ? (
-            <BeneficiaryClaimPanel sessionId={session.sessionId} />
-          ) : activeNav === 'audit' ? (
-            <AuditTrailPanel
-              sessionId={session.sessionId}
-              activeRole={session.activeActor.role}
-            />
-          ) : (
-            <SectionCard
-              title={activeItem.label}
-              description={`${session.scenario.headline} · ${session.scenario.jurisdictionLabel}`}
-              badge={<StatusBadge tone="info">{session.activeActor.role}</StatusBadge>}
-            >
-              <EmptyState
-                title="Fluxos de negócio serão conectados nas próximas etapas"
-                description="O acesso de demonstração sem login, o isolamento por sessão, o cadastro de beneficiários e a troca de cenário/perfil fictício já estão ativos no servidor. Os demais módulos entrarão na sequência da Fase 3."
-              />
-            </SectionCard>
-          )}
-        </>
+        </SectionCard>
       )}
     </AppShell>
   );
