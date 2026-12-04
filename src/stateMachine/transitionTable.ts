@@ -217,7 +217,7 @@ export const CASE_TRANSITIONS: Record<CaseCommand, TransitionRule<CaseState>> = 
   REJECT_CASE: {
     domain: 'CASE',
     command: 'REJECT_CASE',
-    from: ['EVENT_EVIDENCE_PENDING', 'COMPLIANCE_REVIEW'],
+    from: ['EVENT_EVIDENCE_PENDING', 'COMPLIANCE_REVIEW', 'REQUEST_DOCUMENTS'],
     to: 'REJECTED',
     allowedRoles: ['ANALYST'],
     auditAction: 'CASE_REJECTED',
@@ -227,7 +227,7 @@ export const CASE_TRANSITIONS: Record<CaseCommand, TransitionRule<CaseState>> = 
     command: 'RESUBMIT_CASE_DOCUMENTS',
     from: ['REQUEST_DOCUMENTS'],
     to: 'COMPLIANCE_REVIEW',
-    allowedRoles: ['BENEFICIARY', 'GUARDIAN', 'ADVISOR'],
+    allowedRoles: ['ANALYST'],
     auditAction: 'CASE_DOCUMENTS_RESUBMITTED',
   },
   CLOSE_CASE: {
@@ -252,7 +252,7 @@ export const CLAIM_TRANSITIONS: Record<ClaimCommand, TransitionRule<ClaimState>>
   SUBMIT_IDENTITY_PROOF: {
     domain: 'CLAIM',
     command: 'SUBMIT_IDENTITY_PROOF',
-    from: ['CLAIM_STARTED'],
+    from: ['CLAIM_STARTED', 'IDENTITY_PENDING'],
     to: 'IDENTITY_PENDING',
     allowedRoles: ['BENEFICIARY', 'GUARDIAN', 'ADVISOR'],
     auditAction: 'IDENTITY_PROOF_SUBMITTED',

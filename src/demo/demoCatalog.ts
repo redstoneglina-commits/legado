@@ -27,7 +27,7 @@ export const DEMO_SCENARIOS: readonly DemoScenarioDescriptor[] = [
     title: 'Família 1 — Oliveira',
     jurisdictionCode: 'LUMINA_A',
     jurisdictionLabel: 'República de Lúmina (fictícia)',
-    headline: '100.000 créditos sintéticos · 8 meses · Versão 2 ativa',
+    headline: 'Família entre jurisdições, representação de menor e descoberta do investimento',
     highlights: [
       'Bruno (45%): adulto em Lúmina, fluxo de portabilidade simulada',
       'Júlia (35%): menor de 16 anos com guardiã Marta e revisão humana',
@@ -46,14 +46,14 @@ export const DEMO_SCENARIOS: readonly DemoScenarioDescriptor[] = [
         actorId: 'ben-oliv-bruno',
         label: 'Bruno Oliveira',
         role: 'BENEFICIARY',
-        roleLabel: 'Beneficiário (45%)',
+        roleLabel: 'Beneficiário',
         summary: 'Adulto residente em Lúmina',
       },
       {
         actorId: 'ben-oliv-rafael',
         label: 'Rafael Oliveira',
         role: 'BENEFICIARY',
-        roleLabel: 'Beneficiário (20%)',
+        roleLabel: 'Beneficiário',
         summary: 'Desconhecia o investimento (código REF-OLIV-RAF-2026)',
       },
       {
@@ -76,6 +76,16 @@ export const DEMO_SCENARIOS: readonly DemoScenarioDescriptor[] = [
         role: 'TRUSTED_PERSON',
         roleLabel: 'Pessoa de Confiança 2',
         summary: 'Testemunha 2-de-3 (wit-oliv-02)',
+      },
+      {
+        actorId: 'wit-oliv-03',
+        label: 'Sônia Prado', role: 'TRUSTED_PERSON',
+        roleLabel: 'Pessoa de confiança 3', summary: 'Confirmação independente do evento',
+      },
+      {
+        actorId: 'ben-oliv-julia',
+        label: 'Júlia Oliveira', role: 'BENEFICIARY',
+        roleLabel: 'Beneficiária', summary: 'Menor de idade com representação por Marta',
       },
       {
         actorId: 'adv-demo-01',
@@ -112,7 +122,7 @@ export const DEMO_SCENARIOS: readonly DemoScenarioDescriptor[] = [
     title: 'Família 2 — Nascimento',
     jurisdictionCode: 'BRUMALIA_B',
     jurisdictionLabel: 'Federação de Brumália (fictícia)',
-    headline: '80.000 créditos sintéticos · 18 meses · Contestação aberta',
+    headline: 'Alteração de beneficiários, contestação e revisão humana obrigatória',
     highlights: [
       'Alteração de v1 (50%/50%) para v2 (Camila 70%, Pedro 30%)',
       'Pedro contesta a mudança, bloqueando o caso até revisão humana',
@@ -131,14 +141,14 @@ export const DEMO_SCENARIOS: readonly DemoScenarioDescriptor[] = [
         actorId: 'ben-nasc-camila',
         label: 'Camila Nascimento',
         role: 'BENEFICIARY',
-        roleLabel: 'Beneficiária (70% v2)',
+        roleLabel: 'Beneficiária',
         summary: 'Adulta residente em Lúmina',
       },
       {
         actorId: 'ben-nasc-pedro',
         label: 'Pedro Nascimento',
         role: 'BENEFICIARY',
-        roleLabel: 'Beneficiário (30% v2)',
+        roleLabel: 'Beneficiário',
         summary: 'Adulto residente em Brumália (contestante)',
       },
       {
@@ -154,6 +164,11 @@ export const DEMO_SCENARIOS: readonly DemoScenarioDescriptor[] = [
         role: 'TRUSTED_PERSON',
         roleLabel: 'Pessoa de Confiança 2',
         summary: 'Testemunha 2-de-3 (wit-nasc-02)',
+      },
+      {
+        actorId: 'wit-nasc-03',
+        label: 'Eduardo Vasques', role: 'TRUSTED_PERSON',
+        roleLabel: 'Pessoa de confiança 3', summary: 'Confirmação independente do evento',
       },
       {
         actorId: 'adv-demo-01',

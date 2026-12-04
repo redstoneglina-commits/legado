@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { createDbPool, withTransaction } from '../db/client.js';
 import { recordAuditEvent } from '../audit/auditService.js';
 import { assertDemoModeAllowed } from './demoSessionService.js';
@@ -28,7 +28,20 @@ export async function seedDemoData(
   assertDemoModeAllowed();
   validateDemoFixtures(bundle);
 
-  await withTransaction(pool, async (client) => {
+  await withTransaction(pool, client => seedDemoDataOnClient(client, bundle));
+
+  return {
+    seededTag: bundle.tag,
+    holdersCount: bundle.holders.length,
+    casesCount: bundle.cases.length,
+    claimsCount: bundle.claims.length,
+  };
+}
+
+/** Used by isolated-session creation inside its existing atomic transaction. */
+export async function seedDemoDataOnClient(client: PoolClient, bundle: DemoFixturesBundle): Promise<void> {
+  assertDemoModeAllowed();
+  validateDemoFixtures(bundle);
     for (const rule of bundle.jurisdictionRuleSets) {
       await client.query(
         `INSERT INTO jurisdiction_rule_sets (
@@ -114,6 +127,18 @@ export async function seedDemoData(
       );
     }
 
+    // Initial contact designation is distinct from a human-verified representation.
+    // Preserve it when the demo restarts before the first succession case.
+    for (const link of DEMO_FIXTURES.guardianLinks) {
+      if (!bundle.beneficiaries.some(x => x.id === link.beneficiaryId)
+          || !bundle.guardians.some(x => x.id === link.guardianId)) continue;
+      await client.query(
+        `INSERT INTO beneficiary_guardian_designations (beneficiary_id, guardian_id, designation_note)
+         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+        [link.beneficiaryId, link.guardianId, 'Designação fictícia de contato; representação depende de revisão humana.']
+      );
+    }
+
     for (const reg of bundle.registryVersions) {
       const existing = await client.query<{ id: string }>(
         'SELECT id FROM registry_versions WHERE id = $1',
@@ -180,8 +205,9 @@ export async function seedDemoData(
         `INSERT INTO succession_cases (
            id, structure_id, registry_version_id, structure_rule_set_id,
            structure_jurisdiction_code, structure_rule_version, frozen_snapshot,
-           state, reported_by_actor_id, reported_by_role, contestation_deadline_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11)
+           state, reported_by_actor_id, reported_by_role, contestation_deadline_at,
+           reported_at, created_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,COALESCE($12::timestamptz,NOW()),COALESCE($12::timestamptz,NOW()))
          ON CONFLICT (id) DO NOTHING`,
         [
           c.id,
@@ -195,6 +221,7 @@ export async function seedDemoData(
           c.reportedByActorId,
           c.reportedByRole,
           c.contestationDeadlineAt,
+          c.reportedAt ?? null,
         ]
       );
     }
@@ -228,13 +255,14 @@ export async function seedDemoData(
     }
 
     for (const evd of bundle.evidences) {
+      const eventDates = evd.evidenceKind === 'EVENT' ? bundle.cases.find(c => c.id === evd.caseId) : undefined;
       await client.query(
         `INSERT INTO evidences (
            id, case_id, claim_id, evidence_kind, synthetic_label, document_code,
            declared_hash, computed_hash, integrity_status, validation_status,
            submitted_by_actor_id, validated_by_actor_id, metadata_redacted,
-           validated_at
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14)
+           validated_at, created_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,COALESCE($15::timestamptz,NOW()))
          ON CONFLICT (id) DO NOTHING`,
         [
           evd.id,
@@ -250,7 +278,8 @@ export async function seedDemoData(
           evd.submittedByActorId,
           evd.validatedByActorId,
           JSON.stringify(evd.metadataRedacted),
-          evd.validatedByActorId ? new Date() : null,
+          evd.validatedByActorId ? (eventDates?.eventValidatedAt ?? new Date()) : null,
+          eventDates?.reportedAt ?? null,
         ]
       );
     }
@@ -415,14 +444,6 @@ export async function seedDemoData(
         });
       }
     }
-  });
-
-  return {
-    seededTag: bundle.tag,
-    holdersCount: bundle.holders.length,
-    casesCount: bundle.cases.length,
-    claimsCount: bundle.claims.length,
-  };
 }
 
 async function runCli(): Promise<void> {

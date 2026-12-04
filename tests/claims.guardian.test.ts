@@ -1,3 +1,4 @@
+import { safeTestDatabaseUrl, cleanTestDemoSchemas } from './testDatabase.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Pool } from 'pg';
@@ -16,21 +17,22 @@ import { requestTransition } from '../src/stateMachine/transitionService.js';
 
 loadEnvFile();
 
-const testConnStr = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+const testConnStr = safeTestDatabaseUrl();
 
-describe('Beneficiário Menor e Guardião (Prompt 22)', () => {
+describe('Beneficiário Menor e Guardião (Prompt 22)', { skip: !testConnStr }, () => {
   let pool: Pool;
 
   before(async () => {
-    assert.ok(testConnStr, 'TEST_DATABASE_URL ou DATABASE_URL deve estar definida');
+    assert.ok(testConnStr, 'TEST_DATABASE_URL deve apontar para um banco descartável separado');
     pool = createDbPool(testConnStr);
+    await cleanTestDemoSchemas(pool);
     await migrateDown(pool, undefined, 100);
     await migrateUp(pool);
     await seedDemoData(pool);
   });
 
   after(async () => {
-    await pool.end();
+    await pool?.end();
   });
 
   it('bloqueia execução antes da revisão do guardião e exige analista para liberar subconta custodial', async () => {
@@ -59,7 +61,7 @@ describe('Beneficiário Menor e Guardião (Prompt 22)', () => {
             syntheticDocCode: 'DOC-GRD-ADULT',
             syntheticText: 'DOCUMENTO FICTÍCIO — NÃO VÁLIDO',
           },
-          { actorId: 'grd-oliv-marta', role: 'GUARDIAN' }
+          { actorId: 'adv-demo-01', role: 'ADVISOR' }
         ),
       PreconditionFailedError
     );

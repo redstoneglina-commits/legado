@@ -8,6 +8,7 @@ import {
   PermissionDeniedError,
   PreconditionFailedError,
 } from '../stateMachine/errors.js';
+import { assertCaseAccess } from './accessControl.js';
 import { requestTransition } from '../stateMachine/transitionService.js';
 
 export type EventEvidenceDecision = 'VALIDATED' | 'REQUEST_DOCUMENTS' | 'REJECTED';
@@ -16,6 +17,7 @@ export interface EventEvidenceSummary {
   id: string;
   caseId: string;
   documentCode: string;
+  evidenceKind: 'EVENT' | 'ADDITIONAL';
   syntheticLabel: 'DOCUMENTO FICTÍCIO — NÃO VÁLIDO';
   declaredHash: string;
   computedHash: string;
@@ -45,6 +47,7 @@ export async function listCaseEventEvidences(
     id: string;
     case_id: string;
     document_code: string;
+    evidence_kind: 'EVENT' | 'ADDITIONAL';
     synthetic_label: 'DOCUMENTO FICTÍCIO — NÃO VÁLIDO';
     declared_hash: string;
     computed_hash: string;
@@ -56,7 +59,7 @@ export async function listCaseEventEvidences(
   }>(
     `SELECT *
      FROM evidences
-     WHERE case_id = $1 AND evidence_kind = 'EVENT'
+     WHERE case_id = $1 AND evidence_kind IN ('EVENT','ADDITIONAL')
      ORDER BY created_at DESC`,
     [caseId]
   );
@@ -65,6 +68,7 @@ export async function listCaseEventEvidences(
     id: r.id,
     caseId: r.case_id,
     documentCode: r.document_code,
+    evidenceKind: r.evidence_kind,
     syntheticLabel: r.synthetic_label,
     declaredHash: r.declared_hash,
     computedHash: r.computed_hash,
@@ -114,20 +118,23 @@ export async function submitSyntheticEventEvidence(
   const correlationId = input.correlationId ?? `corr-evd-${randomUUID()}`;
 
   await withTransaction(pool, async (client) => {
-    const caseRes = await client.query<{ id: string }>(
-      'SELECT id FROM succession_cases WHERE id = $1',
+    await assertCaseAccess(client,input.caseId,actor);
+    const caseRes = await client.query<{ id: string; state:string }>(
+      'SELECT id, state FROM succession_cases WHERE id = $1 FOR UPDATE',
       [input.caseId]
     );
     if (caseRes.rows.length === 0) {
       throw new EntityNotFoundError(`Caso ${input.caseId} não encontrado.`);
     }
 
+    const evidenceKind=caseRes.rows[0]!.state==='REQUEST_DOCUMENTS'?'ADDITIONAL':'EVENT';
+    if(!['EVENT_REPORTED','EVENT_EVIDENCE_PENDING','REQUEST_DOCUMENTS'].includes(caseRes.rows[0]!.state)) throw new PreconditionFailedError('O caso não está aguardando documentos do evento ou complementares.');
     await client.query(
       `INSERT INTO evidences (
          id, case_id, claim_id, evidence_kind, synthetic_label, document_code,
          declared_hash, computed_hash, integrity_status, validation_status,
          submitted_by_actor_id, metadata_redacted
-       ) VALUES ($1,$2,NULL,'EVENT','DOCUMENTO FICTÍCIO — NÃO VÁLIDO',$3,$4,$5,$6,$7,$8,$9::jsonb)`,
+       ) VALUES ($1,$2,NULL,$10,'DOCUMENTO FICTÍCIO — NÃO VÁLIDO',$3,$4,$5,$6,$7,$8,$9::jsonb)`,
       [
         evidenceId,
         input.caseId,
@@ -141,6 +148,7 @@ export async function submitSyntheticEventEvidence(
           integrityCheckOnly: true,
           note: 'Hash indica integridade após recebimento; não prova veracidade jurídica.',
         }),
+        evidenceKind,
       ]
     );
 
@@ -148,7 +156,7 @@ export async function submitSyntheticEventEvidence(
       caseId: input.caseId,
       actorId: actor.actorId,
       actorRole: actor.role,
-      action: 'EVENT_EVIDENCE_SUBMITTED',
+      action: evidenceKind==='ADDITIONAL'?'ADDITIONAL_EVIDENCE_SUBMITTED':'EVENT_EVIDENCE_SUBMITTED',
       entityType: 'evidences',
       entityId: evidenceId,
       newState: validationStatus,
@@ -190,15 +198,19 @@ export async function reviewEventEvidence(
 
   const correlationId = input.correlationId ?? `corr-evd-rev-${randomUUID()}`;
 
+  if(!['VALIDATED','REQUEST_DOCUMENTS','REJECTED'].includes(input.decision)) throw new PreconditionFailedError('Decisão de evidência inválida.');
   return withTransaction(pool, async (client) => {
+    await client.query('SELECT id FROM succession_cases WHERE id=$1 FOR UPDATE',[input.caseId]);
+    await assertCaseAccess(client,input.caseId,actor);
     const evdRes = await client.query<{
       id: string;
       integrity_status: IntegrityStatus;
       validation_status: ValidationStatus;
+      evidence_kind:'EVENT'|'ADDITIONAL';
     }>(
-      `SELECT id, integrity_status, validation_status
+      `SELECT id, integrity_status, validation_status, evidence_kind
        FROM evidences
-       WHERE id = $1 AND case_id = $2 AND evidence_kind = 'EVENT'
+       WHERE id = $1 AND case_id = $2 AND evidence_kind IN ('EVENT','ADDITIONAL')
        FOR UPDATE`,
       [input.evidenceId, input.caseId]
     );
@@ -225,6 +237,11 @@ export async function reviewEventEvidence(
         [evd.id, actor.actorId]
       );
 
+      if(evd.evidence_kind==='ADDITIONAL'){
+        await recordAuditEvent(client,{caseId:input.caseId,actorId:actor.actorId,actorRole:actor.role,action:'ADDITIONAL_EVIDENCE_REVIEWED',entityType:'evidences',entityId:evd.id,correlationId,outcome:'SUCCESS',reasonCode:'VALIDATED',newState:'VALIDATED',metadata:{reason:input.reason.trim()}});
+        const current=await client.query<{state:string}>('SELECT state FROM succession_cases WHERE id=$1',[input.caseId]);
+        return {caseState:current.rows[0]!.state,validationStatus:'VALIDATED'};
+      }
       const tr = await requestTransition(pool, {
         domain: 'CASE',
         entityId: input.caseId,
@@ -288,6 +305,11 @@ export async function reviewEventEvidence(
       [evd.id, actor.actorId]
     );
 
+    if(evd.evidence_kind==='ADDITIONAL'){
+      await recordAuditEvent(client,{caseId:input.caseId,actorId:actor.actorId,actorRole:actor.role,action:'ADDITIONAL_EVIDENCE_REVIEWED',entityType:'evidences',entityId:evd.id,correlationId,outcome:'BLOCKED',reasonCode:'REJECTED',newState:'REJECTED',metadata:{reason:input.reason.trim()}});
+      const current=await client.query<{state:string}>('SELECT state FROM succession_cases WHERE id=$1',[input.caseId]);
+      return {caseState:current.rows[0]!.state,validationStatus:'REJECTED'};
+    }
     const tr = await requestTransition(pool, {
       domain: 'CASE',
       entityId: input.caseId,

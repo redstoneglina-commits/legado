@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import type { ActorRole, FrozenRegistrySnapshot } from '../db/types.js';
 import { recordAuditEvent } from '../audit/auditService.js';
 import { withTransaction } from '../db/client.js';
@@ -8,6 +8,7 @@ import {
   PermissionDeniedError,
   PreconditionFailedError,
 } from '../stateMachine/errors.js';
+import { workflowNow } from '../db/clock.js';
 import { requestTransition } from '../stateMachine/transitionService.js';
 
 export type SimulatedChannel = 'EMAIL_SIMULATED' | 'SMS_SIMULATED' | 'IN_APP_SIMULATED';
@@ -81,6 +82,20 @@ function mapRow(r: {
   };
 }
 
+/** Start one fixed contestation clock only after every intended recipient has a delivered simulation. */
+async function ensureContestationDeadline(client: PoolClient, caseId: string): Promise<void> {
+  const res=await client.query<{contestation_window_hours:number;expected:number;delivered:string;deadline:Date|null}>(`
+    SELECT r.contestation_window_hours,jsonb_array_length(c.frozen_snapshot->'allocations') AS expected,
+      c.contestation_deadline_at AS deadline,
+      (SELECT COUNT(*)::text FROM simulated_notifications n WHERE n.case_id=c.id AND n.status='DELIVERED_SIMULATED') AS delivered
+    FROM succession_cases c JOIN jurisdiction_rule_sets r ON r.id=c.structure_rule_set_id WHERE c.id=$1`,[caseId]);
+  const row=res.rows[0];
+  if(row && !row.deadline && row.expected>0 && Number(row.delivered)===row.expected) {
+    const deadline=new Date(workflowNow().getTime()+row.contestation_window_hours*3600000);
+    await client.query('UPDATE succession_cases SET contestation_deadline_at=$2 WHERE id=$1 AND contestation_deadline_at IS NULL',[caseId,deadline]);
+  }
+}
+
 export async function listCaseNotifications(
   pool: Pool,
   caseId: string
@@ -152,8 +167,8 @@ export async function notifyCaseBeneficiaries(
         `INSERT INTO simulated_notifications (
            id, case_id, beneficiary_id, reference_code, channel,
            masked_recipient, neutral_message, status, attempt_count,
-           last_idempotency_key, last_error_code, assisted_advisor_path
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$10,$11)
+           last_idempotency_key, last_error_code, assisted_advisor_path, sent_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$10,$11,$12)
          ON CONFLICT (case_id, beneficiary_id) DO NOTHING`,
         [
           notifId,
@@ -167,6 +182,7 @@ export async function notifyCaseBeneficiaries(
           `init-${input.caseId}-${alloc.beneficiaryId}`,
           errorCode,
           `/atendimento-assistido?ref=${refCode}`,
+          workflowNow(),
         ]
       );
 
@@ -188,6 +204,7 @@ export async function notifyCaseBeneficiaries(
         },
       });
     }
+    await ensureContestationDeadline(client,input.caseId);
   });
 
   return listCaseNotifications(pool, input.caseId);
@@ -216,6 +233,9 @@ export async function resendSimulatedNotification(
   const correlationId = input.correlationId ?? `corr-resend-${randomUUID()}`;
 
   return withTransaction(pool, async (client) => {
+    const parent=await client.query<{case_id:string}>('SELECT case_id FROM simulated_notifications WHERE id=$1',[input.notificationId]);
+    if(!parent.rows[0]) throw new EntityNotFoundError('Notificação não encontrada.');
+    await client.query('SELECT id FROM succession_cases WHERE id=$1 FOR UPDATE',[parent.rows[0].case_id]);
     const res = await client.query<
       Parameters<typeof mapRow>[0] & { last_idempotency_key: string | null }
     >('SELECT * FROM simulated_notifications WHERE id = $1 FOR UPDATE', [
@@ -248,10 +268,11 @@ export async function resendSimulatedNotification(
            attempt_count = attempt_count + 1,
            last_idempotency_key = $3,
            last_error_code = $4,
-           updated_at = NOW()
+           updated_at = $5,
+           sent_at = CASE WHEN $2='DELIVERED_SIMULATED' THEN $5 ELSE sent_at END
        WHERE id = $1
        RETURNING *`,
-      [existing.id, nextStatus, input.idempotencyKey.trim(), nextError]
+      [existing.id, nextStatus, input.idempotencyKey.trim(), nextError,workflowNow()]
     );
 
     await recordAuditEvent(client, {
@@ -273,6 +294,7 @@ export async function resendSimulatedNotification(
       },
     });
 
+    await ensureContestationDeadline(client,existing.case_id);
     return mapRow(updated.rows[0]!);
   });
 }

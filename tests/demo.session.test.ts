@@ -1,3 +1,4 @@
+import { safeTestDatabaseUrl, cleanTestDemoSchemas } from './testDatabase.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
@@ -18,16 +19,17 @@ import { handleDemoRequest } from '../src/server/demoRouter.js';
 
 loadEnvFile();
 
-const testConnStr = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+const testConnStr = safeTestDatabaseUrl();
 
-describe('Modo de Demonstração Isolado e Sem Login Obrigatório', () => {
+describe('Modo de Demonstração Isolado e Sem Login Obrigatório', { skip: !testConnStr }, () => {
   let pool: Pool;
   let server: Server;
   let baseUrl: string;
 
   before(async () => {
-    assert.ok(testConnStr, 'TEST_DATABASE_URL ou DATABASE_URL deve estar definida');
+    assert.ok(testConnStr, 'TEST_DATABASE_URL deve apontar para um banco descartável separado');
     pool = createDbPool(testConnStr);
+    await cleanTestDemoSchemas(pool);
     await migrateDown(pool, undefined, 100);
     await migrateUp(pool);
 
@@ -47,8 +49,8 @@ describe('Modo de Demonstração Isolado e Sem Login Obrigatório', () => {
   });
 
   after(async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await pool.end();
+    await new Promise<void>((resolve) => server ? server.close(() => resolve()) : resolve());
+    await pool?.end();
   });
 
   it('permite entrar sem login, isola duas sessões simultâneas e suporta reinício controlado', async () => {

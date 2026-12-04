@@ -7,6 +7,7 @@ import {
   ConcurrencyConflictError,
   EntityNotFoundError,
   PermissionDeniedError,
+  PreconditionFailedError,
 } from '../stateMachine/errors.js';
 import { requestTransition } from '../stateMachine/transitionService.js';
 
@@ -94,6 +95,7 @@ export async function submitWitnessConfirmation(
     );
   }
 
+  if(!['CONFIRM','REJECT'].includes(input.decision)) throw new PreconditionFailedError('Confirmação inválida.');
   const correlationId = input.correlationId ?? `corr-wit-${randomUUID()}`;
   const channel = input.channel?.trim() || `canal-demo://${input.witnessId}`;
 
@@ -152,6 +154,8 @@ export async function submitWitnessConfirmation(
         `Contato ${input.witnessId} já registrou decisão ${existingVote.decision} neste caso.`
       );
     }
+
+    if(!['CLAIMS_IN_PROGRESS','CONFIRMATIONS_PENDING','CONTESTATION_OPEN','COMPLIANCE_REVIEW'].includes(sc.state)) throw new PreconditionFailedError('Aguarde a comunicação e abertura da etapa de confirmações.');
 
     if (sc.state === 'CLAIMS_IN_PROGRESS') {
       await requestTransition(pool, {
@@ -227,18 +231,9 @@ export async function submitWitnessConfirmation(
     const currentLock = latestCase.rows[0]!.lock_version;
 
     if (confirmCount >= 2 && currentCaseState === 'CONFIRMATIONS_PENDING') {
-      const ruleRes = await client.query<{ contestation_window_hours: number }>(
-        'SELECT contestation_window_hours FROM jurisdiction_rule_sets WHERE id = $1',
-        [sc.structure_rule_set_id]
-      );
-      const hours = ruleRes.rows[0]?.contestation_window_hours ?? 72;
-      await client.query(
-        `UPDATE succession_cases
-         SET contestation_deadline_at = NOW() + ($2 || ' hours')::interval
-         WHERE id = $1`,
-        [sc.id, String(hours)]
-      );
-
+      const ruleRes = await client.query<{contestation_window_hours:number}>('SELECT contestation_window_hours FROM jurisdiction_rule_sets WHERE id=$1',[sc.structure_rule_set_id]);
+      const hours=ruleRes.rows[0]?.contestation_window_hours;
+      if(!hours) throw new PreconditionFailedError('Regra de prazo não disponível para o caso.');
       await requestTransition(pool, {
         domain: 'CASE',
         entityId: sc.id,

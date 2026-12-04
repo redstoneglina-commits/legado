@@ -1,3 +1,4 @@
+import { safeTestDatabaseUrl, cleanTestDemoSchemas } from './testDatabase.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Pool } from 'pg';
@@ -18,16 +19,18 @@ import {
 
 loadEnvFile();
 
-const testConnStr = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+const testConnStr = safeTestDatabaseUrl();
 
-describe('Jornada de Reivindicação para Beneficiário Desconhecido (Prompt 16)', () => {
+describe('Jornada de Reivindicação para Beneficiário Desconhecido (Prompt 16)', { skip: !testConnStr }, () => {
   let pool: Pool;
   let caseId: string;
   let validRefCode: string;
+  let beneficiaryId: string;
 
   before(async () => {
-    assert.ok(testConnStr, 'TEST_DATABASE_URL ou DATABASE_URL deve estar definida');
+    assert.ok(testConnStr, 'TEST_DATABASE_URL deve apontar para um banco descartável separado');
     pool = createDbPool(testConnStr);
+    await cleanTestDemoSchemas(pool);
     await migrateDown(pool, undefined, 100);
     await migrateUp(pool);
     await seedDemoData(pool);
@@ -95,17 +98,22 @@ describe('Jornada de Reivindicação para Beneficiário Desconhecido (Prompt 16)
       { actorId: 'adv-demo-01', role: 'ADVISOR' }
     );
     validRefCode = notifs[0]!.referenceCode;
+    beneficiaryId = notifs[0]!.beneficiaryId;
   });
 
   after(async () => {
-    await pool.end();
+    await pool?.end();
   });
 
   it('inicia solicitação com código válido sem vazar saldo, titular ou percentual e suporta tentativas repetidas', async () => {
+    const neutral = await startClaimByReferenceCode(pool, { referenceCode: validRefCode }, { actorId: 'unrelated-beneficiary', role: 'BENEFICIARY' });
+    assert.equal(neutral.status, 'RECEIVED_NEUTRAL');
+    const before = await pool.query('SELECT id FROM beneficiary_claims WHERE case_id = $1', [caseId]);
+    assert.equal(before.rows.length, 0, 'Código de referência não autoriza um terceiro');
     const res1 = await startClaimByReferenceCode(
       pool,
       { referenceCode: validRefCode },
-      { actorId: 'public-visitor', role: 'BENEFICIARY' }
+      { actorId: beneficiaryId, role: 'BENEFICIARY' }
     );
     assert.equal(res1.status, 'RECEIVED_NEUTRAL');
     assert.ok(res1.protocolCode.startsWith('PROT-'));
@@ -118,7 +126,7 @@ describe('Jornada de Reivindicação para Beneficiário Desconhecido (Prompt 16)
     const res2 = await startClaimByReferenceCode(
       pool,
       { referenceCode: validRefCode },
-      { actorId: 'public-visitor', role: 'BENEFICIARY' }
+      { actorId: beneficiaryId, role: 'BENEFICIARY' }
     );
     assert.equal(res2.status, 'RECEIVED_NEUTRAL');
 

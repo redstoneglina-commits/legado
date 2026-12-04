@@ -110,6 +110,18 @@ export async function startClaimByReferenceCode(
       return;
     }
 
+    // Neutral response never authorizes a different beneficiary's claim.
+    let canStart=actor.role==='ADVISOR' || (actor.role==='BENEFICIARY' && actor.actorId===notif.beneficiary_id);
+    if(actor.role==='GUARDIAN'){
+      const linked=await client.query('SELECT 1 FROM guardian_links WHERE case_id=$1 AND beneficiary_id=$2 AND guardian_id=$3',[notif.case_id,notif.beneficiary_id,actor.actorId]);
+      canStart=Boolean(linked.rows[0]);
+      if(!canStart){
+        const designated=await client.query('SELECT 1 FROM beneficiary_guardian_designations WHERE beneficiary_id=$1 AND guardian_id=$2',[notif.beneficiary_id,actor.actorId]);
+        canStart=Boolean(designated.rows[0]);
+      }
+    }
+    if(!canStart) return;
+
     const caseRes = await client.query<{
       id: string;
       state: string;

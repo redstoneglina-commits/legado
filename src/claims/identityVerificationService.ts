@@ -8,6 +8,7 @@ import {
   PermissionDeniedError,
   PreconditionFailedError,
 } from '../stateMachine/errors.js';
+import { assertClaimAccess, lockCaseForClaim } from '../cases/accessControl.js';
 import { requestTransition } from '../stateMachine/transitionService.js';
 
 export type SimulatedFaceResult =
@@ -53,6 +54,7 @@ export async function submitSimulatedIdentityProof(
     );
   }
 
+  if (!['SIMULATED_MATCH','SIMULATED_NO_MATCH','SIMULATED_REVIEW'].includes(input.simulatedFaceResult)) throw new PreconditionFailedError('Resultado de identidade simulado inválido.');
   const correlationId = input.correlationId ?? `corr-id-${randomUUID()}`;
   const evidenceId = `evd-id-${randomUUID().slice(0, 10)}`;
   const hash = `demo-sha256-${createHash('sha256')
@@ -61,6 +63,8 @@ export async function submitSimulatedIdentityProof(
     .slice(0, 16)}`;
 
   return withTransaction(pool, async (client) => {
+    await lockCaseForClaim(client,input.claimId);
+    await assertClaimAccess(client,input.claimId,actor);
     const claimRes = await client.query<{
       id: string;
       case_id: string;
@@ -146,15 +150,19 @@ export async function reviewIdentityVerification(
     );
   }
 
+  if (!['VERIFIED','REQUEST_DOCUMENTS','REJECTED'].includes(input.decision)) throw new PreconditionFailedError('Decisão de identidade inválida.');
   const correlationId = input.correlationId ?? `corr-id-rev-${randomUUID()}`;
 
   return withTransaction(pool, async (client) => {
+    await lockCaseForClaim(client,input.claimId);
+    await assertClaimAccess(client,input.claimId,actor);
     const claimRes = await client.query<{
       id: string;
       case_id: string;
       beneficiary_id: string;
+      is_minor_at_open: boolean;
       lock_version: number;
-    }>('SELECT id, case_id, beneficiary_id, lock_version FROM beneficiary_claims WHERE id = $1 FOR UPDATE', [
+    }>('SELECT id, case_id, beneficiary_id, is_minor_at_open, lock_version FROM beneficiary_claims WHERE id = $1 FOR UPDATE', [
       input.claimId,
     ]);
     const claim = claimRes.rows[0];
@@ -225,8 +233,14 @@ export async function reviewIdentityVerification(
         },
       });
 
+      const routed = await requestTransition(pool, {
+        domain:'CLAIM', entityId:claim.id,
+        command:claim.is_minor_at_open ? 'ROUTE_MINOR_TO_GUARDIAN' : 'ROUTE_ADULT_TO_CHOICE',
+        actorId:actor.actorId,actorRole:actor.role,expectedLockVersion:tr.lockVersion,
+        correlationId,txClient:client,metadata:{reason:'Identidade conferida; próximo requisito do beneficiário.'}
+      });
       return {
-        claimState: tr.newState,
+        claimState: routed.newState,
         decision: 'VERIFIED',
         ruleApprovalNote:
           'Identidade simulada verificada. Isso não aprova a regra de jurisdição nem autoriza execução.',

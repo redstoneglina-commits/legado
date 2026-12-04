@@ -3,7 +3,8 @@ import type { Pool, PoolClient } from 'pg';
 import type { ActorRole, RegistryStatus } from '../db/types.js';
 import { recordAuditEvent } from '../audit/auditService.js';
 import { withTransaction } from '../db/client.js';
-import { ConcurrencyConflictError } from '../stateMachine/errors.js';
+import { ConcurrencyConflictError, PermissionDeniedError } from '../stateMachine/errors.js';
+import { assertStructureAccess } from '../cases/accessControl.js';
 import { requestTransition } from '../stateMachine/transitionService.js';
 import {
   assertCanEditRegistry,
@@ -149,11 +150,22 @@ export async function listStructures(
     ORDER BY s.created_at ASC, s.structure_code ASC
   `);
 
-  return res.rows.map((row) => ({
+  const visible = [];
+  for (const row of res.rows) {
+    try { await assertStructureAccess(pool, row.id, actor); visible.push(row); }
+    catch (error) { if (!(error instanceof PermissionDeniedError)) throw error; }
+  }
+  const verifiedStructures=new Set<string>();
+  if(actor.role==='BENEFICIARY'||actor.role==='GUARDIAN'){
+    const verified=await pool.query<{structure_id:string}>(`SELECT DISTINCT c.structure_id FROM beneficiary_claims cl JOIN succession_cases c ON c.id=cl.case_id LEFT JOIN guardian_links g ON g.claim_id=cl.id WHERE cl.identity_verified_at IS NOT NULL AND (($2='BENEFICIARY' AND cl.beneficiary_id=$1) OR ($2='GUARDIAN' AND g.guardian_id=$1 AND g.validation_status='HUMAN_VERIFIED'))`,[actor.actorId,actor.role]);
+    for(const row of verified.rows) verifiedStructures.add(row.structure_id);
+  }
+  const isProtected=(id:string)=>['BENEFICIARY','GUARDIAN'].includes(actor.role)&&!verifiedStructures.has(id);
+  return visible.map((row) => ({
     id: row.id,
     structureCode: row.structure_code,
-    holderId: row.holder_id,
-    holderName: row.holder_name,
+    holderId: isProtected(row.id)?'':row.holder_id,
+    holderName: isProtected(row.id)?'Informação protegida':row.holder_name,
     jurisdictionCode: row.jurisdiction_code,
     totalCredits: showBalance ? row.total_credits : null,
     investmentMonths: row.investment_months,
@@ -245,18 +257,18 @@ export async function getRegistryDetails(
       `SELECT
          ra.id,
          ra.beneficiary_id,
-         b.synthetic_name,
-         b.synthetic_doc_ref,
-         b.residence_jurisdiction_code,
-         b.fictitious_age,
-         b.synthetic_contact_channel,
+         ra.beneficiary_snapshot->>'syntheticName' AS synthetic_name,
+         ra.beneficiary_snapshot->>'syntheticDocRef' AS synthetic_doc_ref,
+         ra.beneficiary_snapshot->>'residenceJurisdictionCode' AS residence_jurisdiction_code,
+         (ra.beneficiary_snapshot->>'fictitiousAge')::int AS fictitious_age,
+         ra.beneficiary_snapshot->>'syntheticContactChannel' AS synthetic_contact_channel,
          ra.percentage::text,
          ra.unaware_of_investment,
          ra.instruction_note
        FROM registry_allocations ra
        JOIN beneficiaries b ON b.id = ra.beneficiary_id
        WHERE ra.registry_version_id = $1
-       ORDER BY ra.percentage DESC, b.synthetic_name ASC`,
+       ORDER BY ra.percentage DESC, ra.beneficiary_snapshot->>'syntheticName' ASC`,
       [activeVersionRow.id]
     );
 
@@ -342,6 +354,10 @@ export async function createPreEventStructure(
     throw new RegistryNotFoundError(`Titular ${input.holderId} não encontrado.`);
   }
 
+  if (actor.role === 'HOLDER' && actor.actorId !== input.holderId) {
+    throw new PermissionDeniedError('O titular só pode criar estruturas em seu próprio nome.');
+  }
+
   const structureId = `str-pre-${randomUUID().slice(0, 8)}`;
   const structureCode = `EST-PRE-${randomUUID().slice(0, 6).toUpperCase()}`;
 
@@ -388,6 +404,10 @@ export async function saveValidDistribution(
     const structureRow = strRes.rows[0];
     if (!structureRow) {
       throw new RegistryNotFoundError(`Estrutura ${structureId} não encontrada.`);
+    }
+
+    if (actor.role === 'HOLDER' && actor.actorId !== structureRow.holder_id) {
+      throw new PermissionDeniedError('O titular só pode alterar sua própria estrutura.');
     }
 
     const openCaseRes = await client.query<{ id: string; state: string; registry_version_id: string }>(

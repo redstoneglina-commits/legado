@@ -1,8 +1,8 @@
-import { useState, type FormEvent } from 'react';
-import type {
-  DemoScenarioDescriptor,
-  DemoScenarioId,
-} from '../api/demoClient.js';
+import { useState } from 'react';
+import type { DemoScenarioDescriptor, DemoScenarioId } from '../api/demoClient.js';
+import { personName } from '../format.js';
+import { Brand } from './AppShell.js';
+import { Icon } from './Icon.js';
 
 export interface LoginScreenProps {
   scenarios: readonly DemoScenarioDescriptor[];
@@ -12,147 +12,21 @@ export interface LoginScreenProps {
   busy: boolean;
   errorMessage: string | null;
 }
-
-export function LoginScreen({
-  scenarios,
-  selectedScenarioId,
-  onSelectScenario,
-  onLogin,
-  busy,
-  errorMessage,
-}: LoginScreenProps) {
-  const [email, setEmail] = useState('bruno.oliveira@cartorio.demo');
-  const [password, setPassword] = useState('demo-d6-2026');
-  const [localError, setLocalError] = useState<string | null>(null);
-
-  const activeScenario =
-    scenarios.find((s) => s.id === selectedScenarioId) ?? scenarios[0];
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!email.trim() || !password.trim()) {
-      setLocalError('Informe e-mail e senha para entrar.');
-      return;
-    }
-    setLocalError(null);
-    onLogin(activeScenario?.defaultActorId);
-  }
-
-  return (
-    <div className="login-page">
-      <div className="proto-banner" role="note">
-        Protótipo Educacional — Ambiente de Demonstração com Dados Sintéticos (Sem Validade Jurídica ou Financeira Real)
-      </div>
-
-      <main className="login-main">
-        <section className="login-card" aria-labelledby="login-title">
-          <div className="login-brand">
-            <div className="brand-mark" aria-hidden="true">
-              CD
-            </div>
-            <div>
-              <h1 id="login-title" className="brand-title">
-                Cartório Digital
-              </h1>
-              <p className="brand-subtitle">
-                Planejamento Sucessório &amp; Custódia Digital · D-6
-              </p>
-            </div>
-          </div>
-
-          <div className="login-scenario-row">
-            <label htmlFor="login-scenario-select" className="login-label">
-              Ambiente / Família Fictícia
-            </label>
-            <select
-              id="login-scenario-select"
-              className="login-input"
-              value={selectedScenarioId}
-              disabled={busy}
-              onChange={(e) =>
-                onSelectScenario(e.target.value as DemoScenarioId)
-              }
-            >
-              {scenarios.map((scenario) => (
-                <option key={scenario.id} value={scenario.id}>
-                  {scenario.title} ({scenario.jurisdictionLabel})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <form className="login-form" onSubmit={handleSubmit} noValidate>
-            <div className="login-field">
-              <label htmlFor="login-email" className="login-label">
-                E-mail
-              </label>
-              <input
-                id="login-email"
-                type="email"
-                className="login-input"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="nome@cartorio.demo"
-                autoComplete="username"
-                disabled={busy}
-              />
-            </div>
-
-            <div className="login-field">
-              <label htmlFor="login-password" className="login-label">
-                Senha
-              </label>
-              <input
-                id="login-password"
-                type="password"
-                className="login-input"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                autoComplete="current-password"
-                disabled={busy}
-              />
-            </div>
-
-            {localError || errorMessage ? (
-              <p className="login-error" role="alert">
-                {localError ?? errorMessage}
-              </p>
-            ) : null}
-
-            <button
-              type="submit"
-              className="btn-primary login-submit"
-              disabled={busy}
-            >
-              {busy ? 'Autenticando...' : 'Entrar'}
-            </button>
-          </form>
-
-          {activeScenario ? (
-            <div className="quick-role-section">
-              <p className="quick-role-title">
-                Acesso rápido por papel ({activeScenario.title})
-              </p>
-              <div className="quick-role-grid">
-                {activeScenario.actors.map((actor) => (
-                  <button
-                    key={actor.actorId}
-                    type="button"
-                    className="quick-role-btn"
-                    disabled={busy}
-                    onClick={() => onLogin(actor.actorId)}
-                  >
-                    <span className="quick-role-name">{actor.label}</span>
-                    <span className="quick-role-badge">{actor.roleLabel}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </section>
-      </main>
-    </div>
-  );
+export function LoginScreen({ scenarios, selectedScenarioId, onSelectScenario, onLogin, busy, errorMessage }: LoginScreenProps) {
+  const active = scenarios.find(s => s.id === selectedScenarioId) ?? scenarios[0];
+  const [actorId, setActorId] = useState('');
+  const selectedActor = active?.actors.find(a => a.actorId === actorId) ?? active?.actors.find(a => a.actorId === active.defaultActorId);
+  return <div className="entry-page">
+    <header className="entry-header"><Brand/><span className="environment-label">Demonstração · Desafio D-6</span></header>
+    <main className="entry-main">
+      <section className="entry-story" aria-labelledby="entry-title"><div className="eyebrow">Um registro. Um caminho claro.</div><h1 id="entry-title">O que importa para uma família merece continuidade.</h1><p className="entry-lead">Organize beneficiários, acompanhe evidências e entenda cada decisão de sucessão em um só lugar.</p><div className="entry-pillars"><div><Icon name="registry"/><span>Instruções com histórico</span></div><div><Icon name="people"/><span>Confirmações independentes</span></div><div><Icon name="compliance"/><span>Regras claras por jurisdição</span></div></div><div className="entry-illustration" aria-hidden="true"><div className="entry-document"><span className="document-line long"/><span className="document-line"/><div className="document-people"><span/><span/><span/></div><div className="document-check"><Icon name="check" size={24}/></div><span className="document-line long"/><span className="document-line"/></div><div className="entry-stamp"><Icon name="lock" size={19}/><span>Cada etapa deixa um registro.</span></div></div></section>
+      <section className="entry-card" aria-labelledby="demo-entry-title"><div className="eyebrow">Explore o Legado</div><h2 id="demo-entry-title">Escolha uma história para começar</h2><p className="muted">Você pode alternar os perfis durante a demonstração e acompanhar o processo por diferentes perspectivas.</p>
+        <fieldset className="scenario-fieldset" disabled={busy}><legend>Família fictícia</legend><div className="scenario-grid">{scenarios.map(s => <label key={s.id} className={`scenario-card ${s.id === selectedScenarioId ? 'is-selected' : ''}`}><input type="radio" name="scenario" value={s.id} checked={s.id === selectedScenarioId} onChange={() => { onSelectScenario(s.id); setActorId(''); }}/><span className="scenario-card-body"><strong>{s.title.replace(' [DEMO]', '')}</strong><span>{s.jurisdictionCode === 'LUMINA_A' ? 'Lúmina · jurisdição A' : 'Brumália · jurisdição B'}</span><small>{s.id === 'familia-oliveira' ? 'Representação de menor e beneficiário que desconhecia o investimento.' : 'Contestação entre familiares e revisão obrigatória de analista.'}</small></span></label>)}</div></fieldset>
+        <label className="field-group"><span>Perspectiva inicial</span><select value={selectedActor?.actorId ?? ''} disabled={busy} onChange={e => setActorId(e.target.value)}>{active?.actors.map(a => <option key={a.actorId} value={a.actorId}>{personName(a.label)} · {a.roleLabel}</option>)}</select></label>
+        {errorMessage ? <div className="feedback-box feedback-error" role="alert">{errorMessage}</div> : null}
+        <button type="button" className="btn btn-primary entry-submit" disabled={busy || !active} onClick={() => onLogin(selectedActor?.actorId)}>{busy ? 'Preparando seu ambiente...' : 'Explorar demonstração'}</button>
+        <div className="entry-disclaimer"><Icon name="about" size={18}/><p>As famílias, documentos, créditos e regras são fictícios. A demonstração não exige senha nem dados pessoais e não movimenta valores.</p></div>
+      </section>
+    </main><footer className="entry-footer">Tecnologia para organizar o processo. Decisões jurídicas e humanas permanecem com as pessoas responsáveis.</footer>
+  </div>;
 }
-

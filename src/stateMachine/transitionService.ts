@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import type { ActorRole, AuditOutcome } from '../db/types.js';
+import { lockCaseForClaim } from '../cases/accessControl.js';
 import { withTransaction } from '../db/client.js';
 import { recordAuditEvent } from '../audit/auditService.js';
 import {
@@ -123,6 +124,7 @@ async function executeTransitionInClient(
 
   assertValidActorContext(input.actorId, input.actorRole, rule);
 
+  if(input.domain==='CLAIM') await lockCaseForClaim(client,input.entityId);
   const lockRes = await client.query<Record<string, unknown>>(
     `SELECT * FROM ${config.tableName} WHERE id = $1 FOR UPDATE`,
     [input.entityId]
@@ -167,11 +169,25 @@ async function executeTransitionInClient(
     );
   }
 
+  let targetState = rule.to;
+  if(input.domain==='CLAIM' && input.command==='UNBLOCK_CLAIM') {
+    const prior = typeof row.blocked_from_state==='string' ? row.blocked_from_state : null;
+    if(prior && ['IDENTITY_PENDING','IDENTITY_VERIFIED','GUARDIAN_REVIEW_PENDING','CHOICE_PENDING','READY_TO_EXECUTE'].includes(prior)) targetState=prior;
+    else if(!row.identity_verified_at) targetState='IDENTITY_PENDING';
+    else if(row.is_minor_at_open) {
+      const guardian = await client.query<{validation_status:string}>('SELECT validation_status FROM guardian_links WHERE claim_id=$1',[input.entityId]);
+      targetState=guardian.rows[0]?.validation_status==='HUMAN_VERIFIED'?'CHOICE_PENDING':'GUARDIAN_REVIEW_PENDING';
+    } else {
+      const choice=await client.query('SELECT id FROM beneficiary_choices WHERE claim_id=$1',[input.entityId]);
+      targetState=choice.rows[0]?'READY_TO_EXECUTE':'CHOICE_PENDING';
+    }
+  }
+
   const guardContext: TransitionGuardContext = {
     client,
     entityRow: row,
     currentState,
-    nextState: rule.to,
+    nextState: targetState,
   };
 
   if (input.precondition) {
@@ -193,13 +209,20 @@ async function executeTransitionInClient(
     }
   }
 
+  if(input.domain==='CLAIM' && input.command==='BLOCK_CLAIM') {
+    await client.query('UPDATE beneficiary_claims SET blocked_from_state=$2 WHERE id=$1',[input.entityId,currentState]);
+  }
+  if(input.domain==='CLAIM' && input.command==='UNBLOCK_CLAIM') {
+    await client.query('UPDATE beneficiary_claims SET blocked_from_state=NULL WHERE id=$1',[input.entityId]);
+  }
+
   const updateRes = await client.query<{ lock_version: number }>(
     `UPDATE ${config.tableName}
      SET ${config.stateColumn} = $1,
          lock_version = lock_version + 1
      WHERE id = $2 AND lock_version = $3
      RETURNING lock_version`,
-    [rule.to, input.entityId, currentLockVersion]
+    [targetState, input.entityId, currentLockVersion]
   );
 
   const updated = updateRes.rows[0];
@@ -230,7 +253,7 @@ async function executeTransitionInClient(
     entityType: config.tableName,
     entityId: input.entityId,
     previousState: currentState,
-    newState: rule.to,
+    newState: targetState,
     ruleVersion: input.ruleVersion ?? null,
     correlationId: input.correlationId,
     idempotencyKey: input.idempotencyKey ?? null,
@@ -248,7 +271,7 @@ async function executeTransitionInClient(
     domain: input.domain,
     entityId: input.entityId,
     previousState: currentState,
-    newState: rule.to,
+    newState: targetState,
     lockVersion: updated.lock_version,
     auditEventId: audit.id,
   };

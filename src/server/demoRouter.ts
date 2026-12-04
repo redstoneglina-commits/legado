@@ -3,11 +3,12 @@ import type { Pool } from 'pg';
 import { DEMO_SCENARIOS } from '../demo/demoCatalog.js';
 import {
   assertDemoModeAllowed,
+  advanceDemoClock,
   DemoModeDisabledError,
   DemoSessionNotFoundError,
   DemoValidationError,
   enterDemoSession,
-  getDemoSession,
+  restoreDemoSession,
   resetDemoSession,
   switchDemoActor,
   switchDemoScenario,
@@ -116,7 +117,7 @@ export async function handleDemoRequest(
 
     if (method === 'GET' && path === '/api/demo/session') {
       const sessionId = getSessionHeader(req);
-      const session = await getDemoSession(pool, sessionId);
+      const session = await restoreDemoSession(pool, sessionId);
       sendJson(res, 200, session);
       return true;
     }
@@ -145,7 +146,16 @@ export async function handleDemoRequest(
       const body = await readJsonBody(req);
       const scenarioId =
         typeof body.scenarioId === 'string' ? body.scenarioId : undefined;
-      const session = await resetDemoSession(pool, sessionId, scenarioId);
+      const point = body.startingPoint ?? 'case-study';
+      if (point !== 'registration' && point !== 'case-study') throw new DemoValidationError('Ponto inicial inválido.');
+      const session = await resetDemoSession(pool, sessionId, scenarioId, point);
+      sendJson(res, 200, session);
+      return true;
+    }
+
+    if (method === 'POST' && path === '/api/demo/advance-clock') {
+      const body = await readJsonBody(req);
+      const session = await advanceDemoClock(pool, getSessionHeader(req), Number(body.hours));
       sendJson(res, 200, session);
       return true;
     }

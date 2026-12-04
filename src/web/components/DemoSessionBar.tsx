@@ -1,103 +1,15 @@
-import type {
-  DemoScenarioDescriptor,
-  DemoScenarioId,
-  DemoSessionState,
-} from '../api/demoClient.js';
-import { StatusBadge } from './StatusBadge.js';
-
+import { useState } from 'react';
+import type { DemoScenarioDescriptor, DemoScenarioId, DemoSessionState } from '../api/demoClient.js';
+import { personName, dateTime } from '../format.js';
+import { Icon } from './Icon.js';
 export interface DemoSessionBarProps {
-  session: DemoSessionState;
-  scenarios: readonly DemoScenarioDescriptor[];
-  busy: boolean;
-  onSwitchScenario: (scenarioId: DemoScenarioId) => void;
-  onSwitchActor: (actorId: string) => void;
-  onReset: () => void;
-  onExit: () => void;
+  session: DemoSessionState; scenarios: readonly DemoScenarioDescriptor[]; busy: boolean;
+  onSwitchScenario: (id: DemoScenarioId) => void; onSwitchActor: (id: string) => void;
+  onReset: (startingPoint: 'registration' | 'case-study') => void; onExit: () => void; onAdvanceClock?: (hours: number) => void;
 }
-
-export function DemoSessionBar({
-  session,
-  scenarios,
-  busy,
-  onSwitchScenario,
-  onSwitchActor,
-  onReset,
-  onExit,
-}: DemoSessionBarProps) {
-  return (
-    <section
-      className="demo-bar"
-      aria-label="Controles do modo demonstração"
-    >
-      <div className="demo-bar-inner">
-        <div className="demo-bar-identity">
-          <StatusBadge tone="warn">SIMULAÇÃO FICTÍCIA</StatusBadge>
-          <span className="demo-session-code" title={session.sessionId}>
-            Sessão isolada: {session.sessionId.slice(0, 13)}…
-          </span>
-          {session.resetCount > 0 ? (
-            <StatusBadge tone="neutral">
-              Reinícios: {session.resetCount}
-            </StatusBadge>
-          ) : null}
-        </div>
-
-        <div className="demo-bar-controls">
-          <label className="demo-select-group">
-            <span>Cenário</span>
-            <select
-              aria-label="Selecionar cenário fictício"
-              value={session.scenario.id}
-              disabled={busy}
-              onChange={(e) =>
-                onSwitchScenario(e.target.value as DemoScenarioId)
-              }
-            >
-              {scenarios.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.title} ({s.jurisdictionCode})
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="demo-select-group">
-            <span>Perfil ativo</span>
-            <select
-              aria-label="Selecionar perfil de demonstração"
-              value={session.activeActor.actorId}
-              disabled={busy}
-              onChange={(e) => onSwitchActor(e.target.value)}
-            >
-              {session.scenario.actors.map((actor) => (
-                <option key={actor.actorId} value={actor.actorId}>
-                  {actor.label} — {actor.roleLabel}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <div className="demo-bar-buttons">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={busy}
-              onClick={onReset}
-            >
-              Reiniciar cenário
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={busy}
-              onClick={onExit}
-            >
-              Tela inicial
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
+export function DemoSessionBar({ session, scenarios, busy, onSwitchScenario, onSwitchActor, onReset, onExit, onAdvanceClock }: DemoSessionBarProps) {
+  const [expanded, setExpanded] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [startingPoint, setStartingPoint] = useState<'registration' | 'case-study'>('case-study');
+  return <section className="demo-bar" aria-label="Controles da demonstração"><div className="demo-bar-summary"><div><span className="demo-tag">Simulação</span><strong>{session.scenario.title.replace(' [DEMO]', '')}</strong><span className="demo-context">Dados fictícios · sessão individual</span></div><button type="button" className="btn btn-quiet" aria-expanded={expanded} aria-controls="demo-controls" onClick={() => setExpanded(v => !v)}>{expanded ? 'Recolher controles' : 'Trocar perfil ou cenário'}</button></div>{expanded ? <div id="demo-controls" className="demo-controls"><div className="demo-selects"><label className="field-group"><span>Família</span><select value={session.scenario.id} disabled={busy} onChange={e => { setConfirmReset(false); onSwitchScenario(e.target.value as DemoScenarioId); }}>{scenarios.map(s => <option key={s.id} value={s.id}>{s.title.replace(' [DEMO]', '')}</option>)}</select></label><label className="field-group"><span>Perfil de demonstração</span><select value={session.activeActor.actorId} disabled={busy} onChange={e => onSwitchActor(e.target.value)}>{session.scenario.actors.map(a => <option key={a.actorId} value={a.actorId}>{personName(a.label)} · {a.roleLabel}</option>)}</select></label></div><div className="demo-actions"><button className="btn btn-secondary" disabled={busy} onClick={() => { setStartingPoint('case-study'); setConfirmReset(v => !v); }}><Icon name="refresh" size={16}/>Restaurar estudo de caso</button><button className="btn btn-secondary" disabled={busy} onClick={() => { setStartingPoint('registration'); setConfirmReset(true); }}>Começar pelo cadastro</button><button className="btn btn-quiet" disabled={busy} onClick={onExit}>Sair da demonstração</button></div>{confirmReset ? <div className="inline-confirm" role="group" aria-label="Confirmação de reinício"><p>{startingPoint === 'registration' ? 'Começar pelo cadastro restaura os beneficiários antes do evento, sem casos abertos. Você poderá percorrer a jornada completa. As alterações desta família na sua sessão serão descartadas.' : 'Restaurar o estudo de caso repõe os dados iniciais desta família na sua sessão e descarta as alterações feitas na demonstração.'}</p><div className="button-row"><button className="btn btn-danger" disabled={busy} onClick={() => { setConfirmReset(false); onReset(startingPoint); }}>{startingPoint === 'registration' ? 'Começar pelo cadastro' : 'Restaurar estudo de caso'}</button><button className="btn btn-secondary" disabled={busy} onClick={() => setConfirmReset(false)}>Manter alterações</button></div></div> : null}{session.activeActor.role === 'ANALYST' && onAdvanceClock ? <div className="demo-clock"><div><strong><Icon name="clock" size={16}/>Relógio da simulação</strong><p>{session.clockNow ? dateTime(session.clockNow) : 'Acompanha o horário atual'} · avançar o relógio permite testar o prazo de contestação.</p></div><div className="button-row"><button className="btn btn-secondary" disabled={busy} onClick={() => onAdvanceClock(24)}>Avançar 24 h</button><button className="btn btn-secondary" disabled={busy} onClick={() => onAdvanceClock(session.scenario.jurisdictionCode === 'LUMINA_A' ? 72 : 120)}>Avançar {session.scenario.jurisdictionCode === 'LUMINA_A' ? '72' : '120'} h</button></div></div> : null}</div> : null}</section>;
 }
-

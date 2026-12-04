@@ -1,3 +1,4 @@
+import { safeTestDatabaseUrl, cleanTestDemoSchemas } from './testDatabase.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
@@ -8,25 +9,26 @@ import { migrateDown, migrateUp } from '../src/db/migrator.js';
 
 loadEnvFile();
 
-const testConnStr = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+const testConnStr = safeTestDatabaseUrl();
 const expectedMigrations = readdirSync(resolve(process.cwd(), 'migrations'))
   .filter((f) => /^\d+_.+\.sql$/.test(f) && !f.endsWith('.down.sql'))
   .map((f) => f.replace(/\.sql$/, ''))
   .sort();
 
-describe('Schema PostgreSQL e Invariantes do Domínio D-6', () => {
+describe('Schema PostgreSQL e Invariantes do Domínio D-6', { skip: !testConnStr }, () => {
   let pool: Pool;
 
   before(async () => {
-    assert.ok(testConnStr, 'TEST_DATABASE_URL ou DATABASE_URL deve estar definida');
+    assert.ok(testConnStr, 'TEST_DATABASE_URL deve apontar para um banco descartável separado');
     pool = createDbPool(testConnStr);
+    await cleanTestDemoSchemas(pool);
     // Garante ponto de partida limpo no banco de testes dedicado
     await migrateDown(pool, undefined, 100);
     await migrateUp(pool);
   });
 
   after(async () => {
-    await pool.end();
+    await pool?.end();
   });
 
   it('aplica, reverte e reaplica migrations de forma idempotente', async () => {

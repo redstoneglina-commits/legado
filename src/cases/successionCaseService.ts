@@ -12,6 +12,8 @@ import {
   PermissionDeniedError,
   PreconditionFailedError,
 } from '../stateMachine/errors.js';
+import { assertCaseAccess, assertStructureAccess } from './accessControl.js';
+import { workflowNow } from '../db/clock.js';
 import { requestTransition } from '../stateMachine/transitionService.js';
 
 export interface CaseActorContext {
@@ -72,7 +74,8 @@ function validateDeclaredEventDate(dateStr: string): string {
 }
 
 export async function listSuccessionCases(
-  pool: Pool
+  pool: Pool,
+  actor?: CaseActorContext
 ): Promise<SuccessionCaseSummary[]> {
   const res = await pool.query<{
     id: string;
@@ -104,7 +107,12 @@ export async function listSuccessionCases(
      ORDER BY sc.reported_at DESC`
   );
 
-  return res.rows.map((r) => ({
+  const visible=[];
+  for(const row of res.rows){
+    try { if(actor) await assertCaseAccess(pool,row.id,actor); visible.push(row); }
+    catch(error){ if(!(error instanceof PermissionDeniedError)) throw error; }
+  }
+  return visible.map((r) => ({
     id: r.id,
     structureId: r.structure_id,
     structureCode: r.structure_code,
@@ -135,6 +143,7 @@ export async function openSuccessionCase(
     );
   }
 
+  await assertStructureAccess(pool,input.structureId,actor);
   const declaredEventDate = validateDeclaredEventDate(input.declaredEventDate);
   const correlationId = input.correlationId ?? `corr-case-${randomUUID()}`;
 
@@ -200,9 +209,9 @@ export async function openSuccessionCase(
     }>(
       `SELECT
          ra.beneficiary_id,
-         b.synthetic_name,
-         b.residence_jurisdiction_code,
-         b.fictitious_age,
+         ra.beneficiary_snapshot->>'syntheticName' AS synthetic_name,
+         ra.beneficiary_snapshot->>'residenceJurisdictionCode' AS residence_jurisdiction_code,
+         (ra.beneficiary_snapshot->>'fictitiousAge')::int AS fictitious_age,
          ra.percentage::text,
          ra.unaware_of_investment
        FROM registry_allocations ra
@@ -354,7 +363,7 @@ export async function openSuccessionCase(
       state: transition.newState as CaseState,
       reportedByActorId: actor.actorId,
       reportedByRole: actor.role,
-      reportedAt: new Date().toISOString(),
+      reportedAt: workflowNow().toISOString(),
       lockVersion: transition.lockVersion,
     };
   });

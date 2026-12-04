@@ -1,29 +1,70 @@
-# Cartório Digital — Protótipo D-6 | Hacklab Glina
+# Legado — Registros sucessórios
 
-Protótipo técnico e educacional para o desafio **D-6 (Cartório Digital — Nível Médio)** do Hacklab Glina 2026. Demonstra, com dados **100% sintéticos**, o ciclo completo de registro de beneficiários, versionamento imutável, abertura de evento sucessório com congelamento de snapshot, atendimento neutro a beneficiário que desconhecia o investimento, verificação simulada de identidade, quórum 2-de-3, motor determinístico de jurisdições fictícias (`LUMINA_A` e `BRUMALIA_B`), parecer explicável, contestação, proteção de menor com guardião, portabilidade/resgate simulados e trilha de auditoria.
+**Versão 0.2.0 · Desafio D-6, Cartório digital · Hacklab Glina**
 
-> **Aviso:** Este protótipo **não** é um cartório real, serviço jurídico, custodiante ou instituição financeira. Todas as regras, jurisdições, documentos e créditos são fictícios.
+O Legado organiza indicações de beneficiários, documentos sintéticos, confirmações independentes e decisões de sucessão em um processo auditável. A demonstração usa duas famílias e duas jurisdições fictícias para mostrar o que a tecnologia controla e quais decisões dependem de pessoas.
 
----
+**Para instalar ou atualizar o ZIP, comece por [COMECE_AQUI.md](COMECE_AQUI.md).**
 
-## O que o protótipo faz
-1. **Modo Demonstração sem login obrigatório:** entrada direta com sessões isoladas por navegador/aba (`demo_sessions`), troca de perfil fictício (`Titular`, `Beneficiário`, `Guardião`, `Pessoa de Confiança`, `Assessor`, `Analista`, `Executor`, `Auditor`) e reinício controlado.
-2. **Cadastro, Versionamento e Revogação:** validação server-side de soma exata = 100%, bloqueio de duplicidade, preservação histórica (`ACTIVE`, `SUPERSEDED`, `REVOKED`, `FROZEN_FOR_CASE`) e bloqueio pós-abertura de caso.
-3. **Evento Sucessório, Evidência e Notificação Neutra:** abertura manual (nunca por inatividade) congelando snapshot e versão da regra, conferência simulada de evidência (`DOCUMENTO FICTÍCIO — NÃO VÁLIDO`) e notificação neutra sem expor saldo ou terceiros.
-4. **Reivindicação, Identidade e Quórum 2-de-3:** consulta neutra por código de referência, verificação simulada sem biometria real e votação 2-de-3 por `witnessId` distinto com unicidade no banco.
-5. **Motor Determinístico de Jurisdições e Parecer:** avaliação 100% determinística (sem IA generativa) das regras `LUMINA_A@1.0.0` e `BRUMALIA_B@1.0.0` e emissão de parecer (`APPROVE`, `REJECT`, `REQUEST_DOCUMENTS`).
-6. **Contestação, Menor/Guardião, Portabilidade/Resgate e Auditoria:** bloqueio imediato por contestação, proteção custodial de menor, cálculo exato de penalidade em centavos (`BigInt`) e trilha append-only sem exposição de dados pessoais.
+## Experiência disponível
 
-## Tecnologias e Versões
-- **Runtime:** Node.js `v24.21.0`, TypeScript `5.8.3`
-- **Frontend:** React `19.3.1`, Vite `8.4.1`, CSS próprio com tokens acessíveis
-- **Persistência:** PostgreSQL 18 (Neon) via `pg` `8.16.0`
-- **Testes:** `node:test` + `tsx` `4.23.15` (57 testes aprovados em 23 suítes)
+- Entrada explícita na demonstração, sem formulário de senha fictício, com seleção de família e perfil.
+- Sessão com dados privados por família, troca de perfil e reinício do próprio cenário. É possível explorar um estudo de caso ou começar pelo cadastro e percorrer a jornada inteira.
+- Cadastro de percentuais que somam 100%, instruções, três pessoas de confiança, histórico de versões e revogação antes da abertura do evento.
+- Comunicação manual do evento, documentos fictícios, conferência humana e notificações simuladas com consulta inicial neutra.
+- Verificação de identidade simulada, duas confirmações de pessoas distintas, prazo de contestação e tratamento de divergências.
+- Parecer por beneficiário, com regras versionadas e justificativa; representação humana validada para menores; escolha entre portabilidade e resgate quando permitida.
+- Execução separada da aprovação, cálculo de penalidade em créditos fictícios, idempotência e histórico de auditoria.
 
-## Documentação Complementar
-- [Como testar a demo e rodar os testes](docs/como-testar.md)
-- [Arquitetura e módulos](docs/arquitetura.md)
-- [Limites do protótipo, validade jurídica e revisão humana](docs/limites-e-revisao-humana.md)
-- [Inventário de licenças e componentes](docs/licencas-e-componentes.md)
-- [Declaração de uso de ferramentas de IA](docs/uso-de-ia.md)
+O painel mostra o estado persistido, o próximo passo e os papéis que podem agir. O servidor verifica permissões e vínculos em cada operação sensível; esconder um botão não é a proteção de acesso.
 
+## Executar localmente
+
+Use Node.js **22.12 ou superior**; Node.js 24 é recomendado. É necessário um PostgreSQL e um usuário com permissão de criar schemas, pois cada sessão recebe uma área própria no banco.
+
+1. Extraia o ZIP e abra o terminal na pasta que contém `package.json`.
+2. Copie `.env.example` para `.env` e configure `DATABASE_URL`, `DEMO_MODE=true` e `APP_MODE=demo`.
+3. Execute:
+
+```sh
+npm ci
+npm run migrate:up
+npm run dev
+```
+
+Abra `http://127.0.0.1:5173`. O comando `dev` inicia a API e a interface. As fixtures privadas são preparadas ao entrar na demonstração; `seed:demo` permanece disponível para manutenção e testes, mas não é uma etapa necessária para o uso comum da versão 0.2.
+
+## Verificar a entrega
+
+```sh
+npm run check
+npm test
+```
+
+`check` executa os dois verificadores TypeScript e o build web. Para executar os testes de banco, configure `TEST_DATABASE_URL` para **outro banco descartável**, com nome `test_*` ou `*_test`. A suíte recria suas tabelas; sem essa variável, os testes de integração são ignorados. Não use a URL do banco da aplicação.
+
+Resultados e limites da verificação desta entrega estão em [docs/VALIDACAO.md](docs/VALIDACAO.md).
+
+## Regras da demonstração
+
+| Regra fictícia | Lúmina A | Brumália B |
+| --- | --- | --- |
+| Confirmações | 2 de 3 pessoas distintas | 2 de 3 pessoas distintas |
+| Contestação após comunicação válida | 72 horas | 120 horas |
+| Parecer de compliance humano | Obrigatório nas exceções | Obrigatório |
+| Penalidade de resgate | 2% antes de 12 meses | 4% antes de 24 meses |
+| Portabilidade para adulto residente | Carteira pessoal ou custódia local | Custódia local |
+
+A jurisdição da estrutura determina prazo e penalidade; a residência do beneficiário determina destinos permitidos. Menores exigem representação conferida e subconta custodial simulada. Essas regras não representam leis de países reais.
+
+## Documentação
+
+- [Atualização da versão 0.2](docs/ALTERACOES_0.2.md)
+- [Roteiro de demonstração e testes](docs/como-testar.md)
+- [Arquitetura](docs/arquitetura.md)
+- [Publicação na Vercel](docs/deploy-vercel.md)
+- [Limites e revisão humana](docs/limites-e-revisao-humana.md)
+- [Uso de IA no desenvolvimento](docs/uso-de-ia.md)
+- [Licenças e componentes](docs/licencas-e-componentes.md)
+
+A entrega foi preparada a partir do commit `1a7c9ecadd8b5c6ee5bc2f437e8143737420212d`. Este pacote não realiza push para o GitHub nem publica na Vercel. O produto é um protótipo educacional: não autentica identidades reais, não envia mensagens reais e não movimenta dinheiro.

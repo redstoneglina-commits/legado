@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { credits, jurisdiction, label, personName, dateTime } from '../format.js';
 import {
   createPreEventStructureApi,
   fetchRegistryDetails,
@@ -21,6 +22,7 @@ export interface BeneficiaryRegistryPanelProps {
   sessionId: string;
   activeRole: string;
   scenarioJurisdiction: JurisdictionCode;
+  actorLabels?: Readonly<Record<string, string>>;
 }
 
 function createEmptyAllocation(index: number): RegistryAllocationDetail {
@@ -51,7 +53,7 @@ function versionBadge(status: RegistryVersionHistoryItem['status']): {
     case 'FROZEN_FOR_CASE':
       return { label: 'Congelada para caso', tone: 'warn' };
     default:
-      return { label: status, tone: 'info' };
+      return { label: label(status), tone: 'info' };
   }
 }
 
@@ -59,6 +61,7 @@ export function BeneficiaryRegistryPanel({
   sessionId,
   activeRole,
   scenarioJurisdiction,
+  actorLabels = {},
 }: BeneficiaryRegistryPanelProps) {
   const [structures, setStructures] = useState<StructureListItem[]>([]);
   const [selectedId, setSelectedId] = useState<string>('');
@@ -74,11 +77,14 @@ export function BeneficiaryRegistryPanel({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const requestId = useRef(0);
   async function loadAll(preferredId?: string) {
+    const currentRequest = ++requestId.current;
     setLoading(true);
     setErrorMsg(null);
     try {
       const list = await fetchStructures(sessionId);
+      if (currentRequest !== requestId.current) return;
       setStructures(list);
       const targetId =
         preferredId && list.some((s) => s.id === preferredId)
@@ -91,6 +97,7 @@ export function BeneficiaryRegistryPanel({
           fetchRegistryDetails(sessionId, targetId),
           fetchRegistryHistory(sessionId, targetId),
         ]);
+        if (currentRequest !== requestId.current) return;
         setDetails(det);
         setHistory(hist);
         setDraftAllocations(det.allocations);
@@ -100,19 +107,24 @@ export function BeneficiaryRegistryPanel({
         setHistory(null);
       }
     } catch (error) {
+      if (currentRequest !== requestId.current) return;
       setErrorMsg(
         error instanceof Error ? error.message : 'Falha ao carregar estruturas.'
       );
     } finally {
-      setLoading(false);
+      if (currentRequest === requestId.current) setLoading(false);
     }
   }
 
   useEffect(() => {
     void loadAll();
+    return () => { requestId.current++; };
   }, [sessionId, activeRole]);
 
   async function handleSelectStructure(structureId: string) {
+    const currentRequest = ++requestId.current;
+    setLoading(true);
+    setDetails(null);
     setSelectedId(structureId);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -121,15 +133,17 @@ export function BeneficiaryRegistryPanel({
         fetchRegistryDetails(sessionId, structureId),
         fetchRegistryHistory(sessionId, structureId),
       ]);
+      if (currentRequest !== requestId.current) return;
       setDetails(det);
       setHistory(hist);
       setDraftAllocations(det.allocations);
       setInstructionsNote(det.activeVersion?.instructionsNote ?? '');
     } catch (error) {
+      if (currentRequest !== requestId.current) return;
       setErrorMsg(
         error instanceof Error ? error.message : 'Falha ao carregar detalhes.'
       );
-    }
+    } finally { if (currentRequest === requestId.current) setLoading(false); }
   }
 
   async function handleCreateEditableStructure() {
@@ -223,14 +237,15 @@ export function BeneficiaryRegistryPanel({
 
   return (
     <div className="registry-panel">
+      <div className="page-heading"><div><p className="eyebrow">Planejamento e histórico</p><h1>Beneficiários e registros</h1><p>Distribuição, instruções e versões preservadas para cada estrutura.</p></div></div>
       <SectionCard
-        title="Cadastro e Distribuição de Beneficiários (Dados Sintéticos)"
-        description="Selecione uma estrutura para inspecionar a distribuição ou crie uma estrutura pré-evento para testar adição, edição e validação de 100%."
+        title="Registro de beneficiários"
+        description="Consulte a versão vigente ou registre uma nova distribuição antes da abertura do caso. Os percentuais devem somar 100%."
         badge={
           details?.canEdit ? (
             <StatusBadge tone="success">Editável</StatusBadge>
           ) : (
-            <StatusBadge tone="warn">Somente leitura / Congelado</StatusBadge>
+            <StatusBadge tone="warn">Registro preservado</StatusBadge>
           )
         }
       >
@@ -244,8 +259,8 @@ export function BeneficiaryRegistryPanel({
             >
               {structures.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.structureCode} — {s.holderName} ({s.jurisdictionCode})
-                  {s.hasOpenCase ? ` [Caso ${s.openCaseState}]` : ' [Pré-evento]'}
+                  {s.structureCode} · {personName(s.holderName)}
+                  {s.hasOpenCase ? ` · ${label(s.openCaseState)}` : ' · Antes do evento'}
                 </option>
               ))}
             </select>
@@ -258,7 +273,7 @@ export function BeneficiaryRegistryPanel({
               disabled={saving}
               onClick={() => void handleCreateEditableStructure()}
             >
-              Nova estrutura pré-evento (editável)
+              Cadastrar nova estrutura
             </button>
           ) : null}
         </div>
@@ -271,7 +286,7 @@ export function BeneficiaryRegistryPanel({
 
         {successMsg ? (
           <div className="feedback-box" role="status" style={{ marginTop: '1rem' }}>
-            <p className="feedback-title">Distribuição salva com sucesso</p>
+            <p className="feedback-title">Alteração registrada</p>
             <p className="feedback-text">{successMsg}</p>
           </div>
         ) : null}
@@ -293,15 +308,15 @@ export function BeneficiaryRegistryPanel({
           <div className="registry-content">
             <div className="registry-summary-strip">
               <span>
-                <strong>Valor fictício:</strong> {details.structure.totalCredits} créditos
+                <strong>Posição fictícia:</strong> {credits(details.structure.totalCredits)}
               </span>
               <span>
-                <strong>Jurisdição da estrutura:</strong> {details.structure.jurisdictionCode}
+                <strong>Jurisdição da estrutura:</strong> {jurisdiction(details.structure.jurisdictionCode)}
               </span>
               <span>
                 <strong>Versão atual:</strong>{' '}
                 {details.activeVersion
-                  ? `v${details.activeVersion.versionNumber} (${details.activeVersion.status})`
+                  ? `v${details.activeVersion.versionNumber} · ${label(details.activeVersion.status)}`
                   : 'Nenhuma versão salva ainda'}
               </span>
             </div>
@@ -314,7 +329,7 @@ export function BeneficiaryRegistryPanel({
 
             <div className="field-group">
               <label htmlFor="registry-instructions">
-                Instruções gerais do titular (sintético — não informar CPF, documento real ou senha)
+                Instruções gerais do titular (use somente dados fictícios)
               </label>
               <input
                 id="registry-instructions"
@@ -326,7 +341,7 @@ export function BeneficiaryRegistryPanel({
               />
             </div>
 
-            <div className="allocations-list">
+            {!details.canEdit ? <div className="table-scroll"><table><caption className="sr-only">Beneficiários da versão preservada</caption><thead><tr><th scope="col">Beneficiário</th><th scope="col">Residência</th><th scope="col">Percentual</th><th scope="col">Instruções</th></tr></thead><tbody>{draftAllocations.map((row, idx) => <tr key={row.beneficiaryId ?? idx}><td><strong>{personName(row.syntheticName)}</strong><small>{row.fictitiousAge} anos{row.fictitiousAge < 18 ? ' · Representação necessária' : ''}</small></td><td>{jurisdiction(row.residenceJurisdictionCode)}</td><td><strong>{new Intl.NumberFormat('pt-BR').format(row.percentage)}%</strong></td><td>{row.instructionNote || 'Sem instrução adicional.'}{row.unawareOfInvestment ? <small>Desconhecia o investimento</small> : null}</td></tr>)}</tbody></table></div> : <div className="allocations-list">
               {draftAllocations.length === 0 ? (
                 <EmptyState
                   title="Nenhum beneficiário na versão em edição"
@@ -423,6 +438,7 @@ export function BeneficiaryRegistryPanel({
                       </label>
                     </div>
 
+                    <label className="field-group" style={{ marginTop: '16px' }}><span>Instrução para este beneficiário</span><textarea rows={2} value={row.instructionNote} disabled={!details.canEdit || saving} onChange={e => updateRow(idx, { instructionNote: e.target.value })} placeholder="Ex.: Requerer representação quando aplicável"/></label>
                     <div className="allocation-footer">
                       <label className="checkbox-inline">
                         <input
@@ -452,12 +468,12 @@ export function BeneficiaryRegistryPanel({
                   </div>
                 ))
               )}
-            </div>
+            </div>}
 
             <div className="distribution-summary">
               <div>
                 <strong>Total da distribuição:</strong>{' '}
-                <span>{roundedTotal.toFixed(2)}%</span>{' '}
+                <span>{new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2 }).format(roundedTotal)}%</span>{' '}
                 {roundedTotal === 100 ? (
                   <StatusBadge tone="success">100% válido</StatusBadge>
                 ) : roundedTotal < 100 ? (
@@ -484,7 +500,7 @@ export function BeneficiaryRegistryPanel({
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={saving}
+                    disabled={saving || roundedTotal !== 100 || !draftAllocations.length}
                     onClick={() => void handleSaveDistribution()}
                   >
                     {saving ? 'Validando e salvando...' : 'Salvar nova versão'}
@@ -492,6 +508,8 @@ export function BeneficiaryRegistryPanel({
                 </div>
               ) : null}
             </div>
+
+            {details.trustedPersons.length ? <div><h3>Pessoas de confiança indicadas</h3><p className="page-note">Duas confirmações independentes entre as três pessoas indicadas serão exigidas no caso.</p><div className="witness-grid" style={{ marginTop: '14px' }}>{details.trustedPersons.map(w => <div className="witness-card" key={w.id}><strong>{personName(w.syntheticName)}</strong><span className="muted">{w.relationshipLabel}</span></div>)}</div></div> : null}
 
             {details.canEdit &&
             activeRole === 'HOLDER' &&
@@ -543,8 +561,8 @@ export function BeneficiaryRegistryPanel({
 
       {history && !history.privacyRedacted ? (
         <SectionCard
-          title="Linha do Tempo de Versões do Registro"
-          description="Versões anteriores permanecem consultáveis e nunca são apagadas ou sobrescritas. Casos sucessórios abertos apontam para seu snapshot congelado."
+          title="Histórico das instruções"
+          description="As versões anteriores mantêm os atributos registrados à época. O caso usa a versão preservada na abertura."
           badge={<StatusBadge tone="neutral">{history.versions.length} versão(ões)</StatusBadge>}
         >
           {history.versions.length === 0 ? (
@@ -564,10 +582,12 @@ export function BeneficiaryRegistryPanel({
                         <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
                       </div>
                       <span className="timeline-meta">
-                        Criada por {ver.createdByActorId} em{' '}
-                        {new Date(ver.createdAt).toLocaleString('pt-BR')}
+                        Criada por {actorLabels[ver.createdByActorId] ?? (ver.createdByActorId === details?.structure.holderId ? `${personName(details.structure.holderName)} (Titular)` : ver.createdByActorId.startsWith('system') ? 'Sistema de demonstração' : 'Participante autorizado')} em{' '}
+                        {dateTime(ver.createdAt)}
                       </span>
                     </div>
+
+                    <details className="disclosure"><summary>Identificação do registro</summary><dl className="technical-list"><div><dt>Versão</dt><dd>{ver.id}</dd></div><div><dt>Responsável</dt><dd>{ver.createdByActorId}</dd></div></dl></details>
 
                     {ver.instructionsNote ? (
                       <p className="timeline-note">
@@ -588,7 +608,7 @@ export function BeneficiaryRegistryPanel({
                       <p className="timeline-snapshot-note">
                         <strong>Snapshot congelado em caso(s):</strong>{' '}
                         {ver.usedByCases
-                          .map((c) => `${c.caseId} (${c.state})`)
+                          .map((c) => `${c.caseId} (${label(c.state)})`)
                           .join(', ')}
                       </p>
                     ) : null}
@@ -596,8 +616,8 @@ export function BeneficiaryRegistryPanel({
                     <ul className="timeline-allocations">
                       {ver.allocations.map((a) => (
                         <li key={`${ver.id}-${a.beneficiaryId}`}>
-                          {a.syntheticName} · {a.residenceJurisdictionCode} ·{' '}
-                          <strong>{a.percentage.toFixed(2)}%</strong>
+                          {personName(a.syntheticName)} · {jurisdiction(a.residenceJurisdictionCode)} ·{' '}
+                          <strong>{new Intl.NumberFormat('pt-BR').format(a.percentage)}%</strong>
                           {a.unawareOfInvestment ? ' · desconhecia investimento' : ''}
                         </li>
                       ))}

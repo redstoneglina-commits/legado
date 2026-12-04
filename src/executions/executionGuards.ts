@@ -6,6 +6,9 @@ import type {
   PayoutExecutionRecord,
   PayoutOptionType,
 } from '../db/types.js';
+import { lockCaseForClaim } from '../cases/accessControl.js';
+import { workflowNow } from '../db/clock.js';
+import { loadRuleRegistry } from '../jurisdictions/storedRuleRegistry.js';
 import { evaluateJurisdictionRules } from '../jurisdictions/jurisdictionEngine.js';
 import {
   ConcurrencyConflictError,
@@ -75,7 +78,7 @@ export async function verifyExecutionGuards(
   );
   if (byKeyRes.rows[0]) {
     const existing = byKeyRes.rows[0];
-    if (existing.claim_id !== input.claimId) {
+    if (existing.claim_id !== input.claimId || existing.execution_type !== input.expectedOption) {
       throw new ConcurrencyConflictError('idempotencyKey já utilizada em outra parcela.');
     }
     return {
@@ -88,6 +91,7 @@ export async function verifyExecutionGuards(
     };
   }
 
+  await lockCaseForClaim(client,input.claimId);
   // 2. Lock da solicitação e verificação de execução única por parcela
   const claimRes = await client.query<{
     id: string;
@@ -111,6 +115,11 @@ export async function verifyExecutionGuards(
     [claim.id]
   );
   if (byClaimRes.rows[0]) {
+    const existing=byClaimRes.rows[0];
+    if(existing.idempotency_key===input.idempotencyKey.trim() && existing.execution_type===input.expectedOption) return {
+      existingExecution:existing,claim:{} as VerifiedExecutionContext['claim'],caseRow:{} as VerifiedExecutionContext['caseRow'],
+      choice:{} as VerifiedExecutionContext['choice'],opinion:{} as VerifiedExecutionContext['opinion'],penaltyRateBps:existing.penalty_rate_bps
+    };
     throw new ConcurrencyConflictError(
       'Parcela já executada anteriormente. Execução duplicada bloqueada.'
     );
@@ -155,7 +164,7 @@ export async function verifyExecutionGuards(
   }
 
   // 5. Prazo de contestação encerrado e zero contestações abertas
-  const now = input.nowOverride ?? new Date();
+  const now = input.nowOverride ?? workflowNow();
   if (
     !caseRow.contestation_deadline_at ||
     now.getTime() < new Date(caseRow.contestation_deadline_at).getTime()
@@ -179,8 +188,9 @@ export async function verifyExecutionGuards(
     id: string;
     outcome: string;
     issued_by_actor_id: string;
+    issued_by_role: ActorRole;
   }>(
-    `SELECT id, outcome, issued_by_actor_id
+    `SELECT id, outcome, issued_by_actor_id, issued_by_role
      FROM compliance_opinions
      WHERE case_id = $1 AND (claim_id = $2 OR claim_id IS NULL)
      ORDER BY created_at DESC
@@ -242,8 +252,9 @@ export async function verifyExecutionGuards(
     registryVersionNumber: caseRow.frozen_snapshot.versionNumber,
     intendedOption: choice.option_type,
     intendedDestinationType: choice.destination_type,
-  });
+  }, await loadRuleRegistry(client));
 
+  if(engine.requiresHumanReview && opinion.issued_by_role!=='ANALYST') throw new PreconditionFailedError('A regra exige parecer humano de analista antes da execução.');
   if (!engine.ruleMapped || !engine.intendedOptionAllowed) {
     throw new PreconditionFailedError(
       `Destino ou modalidade proibida pela regra de jurisdição: ${engine.reasons[engine.reasons.length - 1]}`

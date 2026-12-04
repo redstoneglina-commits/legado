@@ -1,3 +1,4 @@
+import { safeTestDatabaseUrl, cleanTestDemoSchemas } from './testDatabase.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Pool } from 'pg';
@@ -20,15 +21,16 @@ import {
 
 loadEnvFile();
 
-const testConnStr = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+const testConnStr = safeTestDatabaseUrl();
 
-describe('Registro do Evento Sucessório (Prompt 13)', () => {
+describe('Registro do Evento Sucessório (Prompt 13)', { skip: !testConnStr }, () => {
   let pool: Pool;
   let openableStructureId: string;
 
   before(async () => {
-    assert.ok(testConnStr, 'TEST_DATABASE_URL ou DATABASE_URL deve estar definida');
+    assert.ok(testConnStr, 'TEST_DATABASE_URL deve apontar para um banco descartável separado');
     pool = createDbPool(testConnStr);
+    await cleanTestDemoSchemas(pool);
     await migrateDown(pool, undefined, 100);
     await migrateUp(pool);
     await seedDemoData(pool);
@@ -66,7 +68,7 @@ describe('Registro do Evento Sucessório (Prompt 13)', () => {
   });
 
   after(async () => {
-    await pool.end();
+    await pool?.end();
   });
 
   it('aborta abertura e faz rollback completo quando auditoria falha', async () => {

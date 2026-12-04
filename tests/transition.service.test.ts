@@ -1,3 +1,4 @@
+import { safeTestDatabaseUrl, cleanTestDemoSchemas } from './testDatabase.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Pool } from 'pg';
@@ -14,14 +15,15 @@ import { requestTransition } from '../src/stateMachine/transitionService.js';
 
 loadEnvFile();
 
-const testConnStr = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+const testConnStr = safeTestDatabaseUrl();
 
-describe('Serviço Central de Transições da Máquina de Estados', () => {
+describe('Serviço Central de Transições da Máquina de Estados', { skip: !testConnStr }, () => {
   let pool: Pool;
 
   before(async () => {
-    assert.ok(testConnStr, 'TEST_DATABASE_URL ou DATABASE_URL deve estar definida');
+    assert.ok(testConnStr, 'TEST_DATABASE_URL deve apontar para um banco descartável separado');
     pool = createDbPool(testConnStr);
+    await cleanTestDemoSchemas(pool);
     await migrateDown(pool, undefined, 100);
     await migrateUp(pool);
 
@@ -77,7 +79,7 @@ describe('Serviço Central de Transições da Máquina de Estados', () => {
   });
 
   after(async () => {
-    await pool.end();
+    await pool?.end();
   });
 
   it('1. executa transição permitida e registra auditoria na mesma transação', async () => {

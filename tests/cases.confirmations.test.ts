@@ -1,3 +1,4 @@
+import { safeTestDatabaseUrl, cleanTestDemoSchemas } from './testDatabase.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Pool } from 'pg';
@@ -23,16 +24,17 @@ import { PermissionDeniedError } from '../src/stateMachine/errors.js';
 
 loadEnvFile();
 
-const testConnStr = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+const testConnStr = safeTestDatabaseUrl();
 
-describe('Confirmações Independentes 2-de-3 (Prompt 18)', () => {
+describe('Confirmações Independentes 2-de-3 (Prompt 18)', { skip: !testConnStr }, () => {
   let pool: Pool;
   let caseId: string;
   let beneficiaryId: string;
 
   before(async () => {
-    assert.ok(testConnStr, 'TEST_DATABASE_URL ou DATABASE_URL deve estar definida');
+    assert.ok(testConnStr, 'TEST_DATABASE_URL deve apontar para um banco descartável separado');
     pool = createDbPool(testConnStr);
+    await cleanTestDemoSchemas(pool);
     await migrateDown(pool, undefined, 100);
     await migrateUp(pool);
     await seedDemoData(pool);
@@ -105,7 +107,7 @@ describe('Confirmações Independentes 2-de-3 (Prompt 18)', () => {
   });
 
   after(async () => {
-    await pool.end();
+    await pool?.end();
   });
 
   it('inicia 0/3 e bloqueia beneficiário e contato não cadastrado', async () => {

@@ -1,3 +1,4 @@
+import { safeTestDatabaseUrl, cleanTestDemoSchemas } from './testDatabase.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
@@ -11,16 +12,17 @@ import { handleAuditRequest } from '../src/server/auditRouter.js';
 
 loadEnvFile();
 
-const testConnStr = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+const testConnStr = safeTestDatabaseUrl();
 
-describe('Painel de Consulta da Trilha de Auditoria (Prompt 26)', () => {
+describe('Painel de Consulta da Trilha de Auditoria (Prompt 26)', { skip: !testConnStr }, () => {
   let pool: Pool;
   let server: Server;
   let baseUrl: string;
 
   before(async () => {
-    assert.ok(testConnStr, 'TEST_DATABASE_URL ou DATABASE_URL deve estar definida');
+    assert.ok(testConnStr, 'TEST_DATABASE_URL deve apontar para um banco descartável separado');
     pool = createDbPool(testConnStr);
+    await cleanTestDemoSchemas(pool);
     await migrateDown(pool, undefined, 100);
     await migrateUp(pool);
     await seedDemoData(pool);
@@ -38,8 +40,8 @@ describe('Painel de Consulta da Trilha de Auditoria (Prompt 26)', () => {
   });
 
   after(async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await pool.end();
+    await new Promise<void>((resolve) => server ? server.close(() => resolve()) : resolve());
+    await pool?.end();
   });
 
   it('nega acesso sem permissão e permite consulta filtrada e paginada para AUDITOR sem dados sensíveis', async () => {

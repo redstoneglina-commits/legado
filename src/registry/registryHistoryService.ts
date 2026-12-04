@@ -3,7 +3,8 @@ import type { Pool } from 'pg';
 import type { RegistryStatus } from '../db/types.js';
 import { recordAuditEvent } from '../audit/auditService.js';
 import { withTransaction } from '../db/client.js';
-import { ConcurrencyConflictError } from '../stateMachine/errors.js';
+import { ConcurrencyConflictError, PermissionDeniedError } from '../stateMachine/errors.js';
+import { assertStructureAccess } from '../cases/accessControl.js';
 import { requestTransition } from '../stateMachine/transitionService.js';
 import type { RegistryActorContext } from './beneficiaryRegistryService.js';
 import {
@@ -95,6 +96,7 @@ export async function getRegistryHistory(
   structureId: string,
   actor: RegistryActorContext
 ): Promise<RegistryHistoryResponse> {
+  await assertStructureAccess(pool, structureId, actor);
   const strRes = await pool.query<{ id: string; structure_code: string }>(
     'SELECT id, structure_code FROM structures WHERE id = $1',
     [structureId]
@@ -160,16 +162,16 @@ export async function getRegistryHistory(
     }>(
       `SELECT
          ra.beneficiary_id,
-         b.synthetic_name,
-         b.synthetic_doc_ref,
-         b.residence_jurisdiction_code,
-         b.fictitious_age,
+         ra.beneficiary_snapshot->>'syntheticName' AS synthetic_name,
+         ra.beneficiary_snapshot->>'syntheticDocRef' AS synthetic_doc_ref,
+         ra.beneficiary_snapshot->>'residenceJurisdictionCode' AS residence_jurisdiction_code,
+         (ra.beneficiary_snapshot->>'fictitiousAge')::int AS fictitious_age,
          ra.percentage::text,
          ra.unaware_of_investment
        FROM registry_allocations ra
        JOIN beneficiaries b ON b.id = ra.beneficiary_id
        WHERE ra.registry_version_id = $1
-       ORDER BY ra.percentage DESC, b.synthetic_name ASC`,
+       ORDER BY ra.percentage DESC, ra.beneficiary_snapshot->>'syntheticName' ASC`,
       [v.id]
     );
 
@@ -249,12 +251,16 @@ export async function revokeActiveRegistryVersion(
   const cleanReason = validateSyntheticReason(input.reason);
 
   await withTransaction(pool, async (client) => {
-    const strRes = await client.query<{ id: string }>(
-      'SELECT id FROM structures WHERE id = $1 FOR UPDATE',
+    const strRes = await client.query<{ id: string; holder_id: string }>(
+      'SELECT id, holder_id FROM structures WHERE id = $1 FOR UPDATE',
       [structureId]
     );
     if (strRes.rows.length === 0) {
       throw new RegistryNotFoundError(`Estrutura ${structureId} não encontrada.`);
+    }
+
+    if (strRes.rows[0]!.holder_id !== actor.actorId) {
+      throw new PermissionDeniedError('O titular só pode revogar sua própria indicação.');
     }
 
     const openCaseRes = await client.query<{

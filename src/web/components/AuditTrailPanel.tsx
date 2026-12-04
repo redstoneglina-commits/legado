@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { label, dateTime } from '../format.js';
 import { EmptyState, ErrorState, LoadingState } from './FeedbackStates.js';
 import { SectionCard } from './SectionCard.js';
 import { StatusBadge } from './StatusBadge.js';
@@ -89,13 +90,13 @@ export function AuditTrailPanel({
 
   return (
     <SectionCard
-      title="Trilha de Auditoria (Somente Leitura)"
-      description="Consulta cronológica de eventos, transições, versões de regras e bloqueios. Sem edição ou exclusão."
+      title="Trilha de auditoria"
+      description="Consulta de ações, transições, regras e bloqueios. Os registros são somente leitura."
       badge={<StatusBadge tone="neutral">{total} evento(s)</StatusBadge>}
     >
       <div className="allocation-grid" style={{ marginBottom: '1rem' }}>
         <label className="field-group">
-          <span>Caso (caseId)</span>
+          <span>Identificador do caso</span>
           <input
             type="text"
             value={caseId}
@@ -104,7 +105,7 @@ export function AuditTrailPanel({
           />
         </label>
         <label className="field-group">
-          <span>Ator (actorId)</span>
+          <span>Identificador do participante</span>
           <input
             type="text"
             value={actorId}
@@ -112,24 +113,15 @@ export function AuditTrailPanel({
             placeholder="Ex.: ana-demo-01"
           />
         </label>
-        <label className="field-group">
-          <span>Ação / Estado</span>
-          <input
-            type="text"
-            value={action || state}
-            onChange={(e) => {
-              setAction(e.target.value);
-              setState('');
-            }}
-            placeholder="Ex.: PORTABILITY_EXECUTED"
-          />
-        </label>
+        <label className="field-group"><span>Ação registrada</span><input type="text" value={action} onChange={e => setAction(e.target.value)} placeholder="Ex.: PORTABILITY_EXECUTED"/></label>
+        <label className="field-group"><span>Estado do processo</span><select value={state} onChange={e => setState(e.target.value)}><option value="">Todos os estados</option>{['EVENT_REPORTED','EVENT_EVIDENCE_PENDING','EVENT_VALIDATED','BENEFICIARIES_NOTIFIED','CLAIMS_IN_PROGRESS','CONFIRMATIONS_PENDING','CONTESTATION_OPEN','CONTESTED','COMPLIANCE_REVIEW','REQUEST_DOCUMENTS','APPROVED','REJECTED','CLOSED','NOTIFIED','CLAIM_STARTED','IDENTITY_PENDING','IDENTITY_VERIFIED','GUARDIAN_REVIEW_PENDING','CHOICE_PENDING','READY_TO_EXECUTE','EXECUTED_PORTABILITY','EXECUTED_REDEMPTION','BLOCKED'].map(value => <option key={value} value={value}>{label(value)}</option>)}</select></label>
       </div>
 
       <div className="demo-bar-buttons" style={{ marginBottom: '1rem' }}>
         <button
           type="button"
           className="btn btn-primary"
+          disabled={loading}
           onClick={() => void loadEvents(1)}
         >
           Aplicar filtros
@@ -157,9 +149,9 @@ export function AuditTrailPanel({
                 <li key={ev.id} className="timeline-item">
                   <div className="timeline-item-header">
                     <div>
-                      <strong>{ev.action}</strong>{' '}
+                      <strong>{label(ev.action)}</strong>{' '}
                       <StatusBadge tone={isBlocked ? 'danger' : isSimulatedExec ? 'success' : 'info'}>
-                        {ev.outcome}
+                        {label(ev.outcome)}
                       </StatusBadge>
                       {isSimulatedExec ? (
                         <>
@@ -169,19 +161,17 @@ export function AuditTrailPanel({
                       ) : null}
                     </div>
                     <span className="timeline-meta">
-                      {new Date(ev.occurred_at).toLocaleString('pt-BR')}
+                      {dateTime(ev.occurred_at)}
                     </span>
                   </div>
                   <p className="timeline-note">
-                    <strong>Ator:</strong> {ev.actor_id} ({ev.actor_role})
+                    <strong>Ator:</strong> {ev.actor_id} ({label(ev.actor_role)})
                     {ev.previous_state || ev.new_state
-                      ? ` · Estado: ${ev.previous_state ?? '—'} → ${ev.new_state ?? '—'}`
+                      ? ` · Estado: ${ev.previous_state ? label(ev.previous_state) : 'Início'} → ${ev.new_state ? label(ev.new_state) : 'Sem alteração'}`
                       : ''}
                     {ev.rule_version ? ` · Regra: ${ev.rule_version}` : ''}
                   </p>
-                  <p className="timeline-meta">
-                    Correlação: <code>{ev.correlation_id}</code> · Motivo: {ev.reason_code}
-                  </p>
+                  <details className="disclosure"><summary>Referências técnicas do evento</summary><dl className="technical-list"><div><dt>Ação</dt><dd><code>{ev.action}</code></dd></div><div><dt>Correlação</dt><dd><code>{ev.correlation_id}</code></dd></div><div><dt>Motivo</dt><dd>{ev.reason_code}</dd></div><div><dt>Caso / parcela</dt><dd>{ev.case_id ?? '—'} / {ev.claim_id ?? '—'}</dd></div></dl></details>
                 </li>
               );
             })}

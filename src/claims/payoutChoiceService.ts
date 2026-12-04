@@ -7,6 +7,7 @@ import type {
   PayoutOptionType,
 } from '../db/types.js';
 import { withTransaction } from '../db/client.js';
+import { loadRuleRegistry } from '../jurisdictions/storedRuleRegistry.js';
 import { evaluateJurisdictionRules } from '../jurisdictions/jurisdictionEngine.js';
 import {
   ConcurrencyConflictError,
@@ -14,6 +15,7 @@ import {
   PermissionDeniedError,
   PreconditionFailedError,
 } from '../stateMachine/errors.js';
+import { assertClaimAccess, lockCaseForClaim } from '../cases/accessControl.js';
 import { requestTransition } from '../stateMachine/transitionService.js';
 
 export interface PayoutOptionsPreview {
@@ -45,19 +47,20 @@ function computePenaltyAmounts(
   grossCreditsStr: string,
   penaltyRateBps: number
 ): { penaltyCredits: string; netCredits: string } {
-  const grossCents = Math.round(Number(grossCreditsStr) * 100);
-  const penaltyCents = Math.round((grossCents * penaltyRateBps) / 10000);
-  const netCents = grossCents - penaltyCents;
-  return {
-    penaltyCredits: (penaltyCents / 100).toFixed(2),
-    netCredits: (netCents / 100).toFixed(2),
-  };
+  const [units,fraction=''] = grossCreditsStr.split('.');
+  const grossCents=BigInt(units!)*100n+BigInt(fraction.padEnd(2,'0').slice(0,2));
+  const penaltyCents=(grossCents*BigInt(penaltyRateBps)+5000n)/10000n;
+  const format=(cents:bigint)=>`${cents/100n}.${String(cents%100n).padStart(2,'0')}`;
+  return {penaltyCredits:format(penaltyCents),netCredits:format(grossCents-penaltyCents)};
 }
 
 export async function previewPayoutOptions(
   pool: Pool,
-  claimId: string
+  claimId: string,
+  actor?: {actorId:string;role:ActorRole}
 ): Promise<PayoutOptionsPreview> {
+  if (!actor) throw new PermissionDeniedError('Sessão e perfil vinculados são obrigatórios para consultar opções.');
+  await assertClaimAccess(pool,claimId,actor,{requireIdentity:true,requireVerifiedGuardian:true});
   const res = await pool.query<{
     id: string;
     case_id: string;
@@ -101,7 +104,7 @@ export async function previewPayoutOptions(
     fictitiousAge: age,
     investmentMonths: row.frozen_snapshot.investmentMonths,
     registryVersionNumber: row.frozen_snapshot.versionNumber,
-  });
+  }, await loadRuleRegistry(pool));
 
   const amounts = computePenaltyAmounts(
     row.snapshot_gross_credits,
@@ -151,9 +154,12 @@ export async function registerBeneficiaryChoice(
     );
   }
 
+  if (!['PORTABILITY','REDEMPTION'].includes(input.optionType)) throw new PreconditionFailedError('Modalidade de recebimento inválida.');
   const correlationId = input.correlationId ?? `corr-chc-${randomUUID()}`;
 
   return withTransaction(pool, async (client) => {
+    await lockCaseForClaim(client,input.claimId);
+    await assertClaimAccess(client,input.claimId,actor,{requireIdentity:true,requireVerifiedGuardian:true});
     const claimRes = await client.query<{
       id: string;
       case_id: string;
@@ -241,7 +247,7 @@ export async function registerBeneficiaryChoice(
       registryVersionNumber: sc.frozen_snapshot.versionNumber,
       intendedOption: input.optionType,
       intendedDestinationType: input.destinationType,
-    });
+    }, await loadRuleRegistry(client));
 
     if (!engine.intendedOptionAllowed) {
       throw new PreconditionFailedError(

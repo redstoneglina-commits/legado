@@ -89,6 +89,8 @@ export interface DemoFixturesBundle {
     reportedByActorId: string;
     reportedByRole: ActorRole;
     contestationDeadlineAt: string;
+    reportedAt?: string;
+    eventValidatedAt?: string;
   }>;
   claims: Array<{
     id: string;

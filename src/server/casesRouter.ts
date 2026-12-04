@@ -1,3 +1,6 @@
+import { assertCaseAccess, assertClaimAccess, isOperationalActor } from '../cases/accessControl.js';
+import { getCaseWorkspace, advanceCaseWorkflow } from '../cases/caseWorkflowService.js';
+import { readJsonBody } from './http.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Pool } from 'pg';
 import {
@@ -42,7 +45,7 @@ import type {
   PayoutOptionType,
   WitnessDecision,
 } from '../db/types.js';
-import { PermissionDeniedError, TransitionError } from '../stateMachine/errors.js';
+import { EntityNotFoundError, PermissionDeniedError, TransitionError } from '../stateMachine/errors.js';
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, {
@@ -52,15 +55,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  const text = Buffer.concat(chunks).toString('utf8').trim();
-  if (!text) return {};
-  return JSON.parse(text) as Record<string, unknown>;
-}
+
 
 async function resolveActor(pool: Pool, req: IncomingMessage) {
   const raw = req.headers['x-demo-session-id'];
@@ -92,9 +87,31 @@ export async function handleCasesRequest(
 
   try {
     const actor = await resolveActor(pool, req);
+    const casePath = path.match(/^\/api\/cases\/([^/]+)(?:\/|$)/);
+    if (casePath) await assertCaseAccess(pool, decodeURIComponent(casePath[1]!), actor);
+
+    const workspaceMatch = path.match(/^\/api\/cases\/([^/]+)\/workspace$/);
+    if (method === 'GET' && workspaceMatch) {
+      sendJson(res, 200, await getCaseWorkspace(pool, decodeURIComponent(workspaceMatch[1]!), actor));
+      return true;
+    }
+    const advanceMatch = path.match(/^\/api\/cases\/([^/]+)\/advance$/);
+    if (method === 'POST' && advanceMatch) {
+      const caseId = decodeURIComponent(advanceMatch[1]!);
+      sendJson(res, 200, await advanceCaseWorkflow(pool, caseId, actor));
+      return true;
+    }
+    if (method === 'GET' && /\/(?:evidences|notifications|opinions|contestations)$/.test(path)
+        && !isOperationalActor(actor) && actor.role !== 'HOLDER') {
+      throw new PermissionDeniedError('Consulte as informações disponíveis para seu perfil no resumo do caso.');
+    }
+    if (method === 'GET' && path.endsWith('/confirmations')
+        && !isOperationalActor(actor) && actor.role !== 'HOLDER' && actor.role !== 'TRUSTED_PERSON') {
+      throw new PermissionDeniedError('Consulte o progresso das confirmações no resumo do caso.');
+    }
 
     if (method === 'GET' && path === '/api/cases') {
-      const cases = await listSuccessionCases(pool);
+      const cases = await listSuccessionCases(pool, actor);
       sendJson(res, 200, { cases });
       return true;
     }
@@ -194,7 +211,13 @@ export async function handleCasesRequest(
       /^\/api\/cases\/([^/]+)\/notifications\/([^/]+)\/resend$/
     );
     if (method === 'POST' && notifResendMatch) {
+      const caseId = decodeURIComponent(notifResendMatch[1]!);
       const notificationId = decodeURIComponent(notifResendMatch[2]!);
+      const linked = await pool.query(
+        'SELECT 1 FROM simulated_notifications WHERE id = $1 AND case_id = $2',
+        [notificationId, caseId]
+      );
+      if (!linked.rows[0]) throw new EntityNotFoundError('Comunicação não encontrada neste caso.');
       const body = await readJsonBody(req);
       const updated = await resendSimulatedNotification(
         pool,
@@ -248,6 +271,7 @@ export async function handleCasesRequest(
       }
       if (method === 'POST') {
         const body = await readJsonBody(req);
+        if (typeof body.claimId === 'string') await assertClaimAccess(pool, body.claimId, actor);
         const opinion = await issueComplianceOpinion(
           pool,
           {
@@ -276,6 +300,7 @@ export async function handleCasesRequest(
       }
       if (method === 'POST') {
         const body = await readJsonBody(req);
+        if (typeof body.claimId === 'string') await assertClaimAccess(pool, body.claimId, actor);
         const created = await openContestation(
           pool,
           {
@@ -297,7 +322,13 @@ export async function handleCasesRequest(
       /^\/api\/cases\/([^/]+)\/contestations\/([^/]+)\/resolve$/
     );
     if (method === 'POST' && cntResMatch) {
+      const caseId = decodeURIComponent(cntResMatch[1]!);
       const contestationId = decodeURIComponent(cntResMatch[2]!);
+      const linked = await pool.query(
+        'SELECT 1 FROM contestations WHERE id = $1 AND case_id = $2',
+        [contestationId, caseId]
+      );
+      if (!linked.rows[0]) throw new EntityNotFoundError('Contestação não encontrada neste caso.');
       const body = await readJsonBody(req);
       const resolved = await resolveContestation(
         pool,

@@ -9,6 +9,8 @@ import {
   PermissionDeniedError,
   PreconditionFailedError,
 } from '../stateMachine/errors.js';
+import { assertCaseAccess, assertClaimAccess } from './accessControl.js';
+import { workflowNow } from '../db/clock.js';
 import { requestTransition } from '../stateMachine/transitionService.js';
 
 export type ContestationResolutionDecision =
@@ -101,9 +103,15 @@ export async function openContestation(
   }
 
   const correlationId = input.correlationId ?? `corr-cnt-${randomUUID()}`;
-  const now = input.nowOverride ?? new Date();
+  const now = input.nowOverride ?? workflowNow();
 
   return withTransaction(pool, async (client) => {
+    await assertCaseAccess(client,input.caseId,actor);
+    if(input.claimId) {
+      await assertClaimAccess(client,input.claimId,actor);
+      const linked=await client.query('SELECT 1 FROM beneficiary_claims WHERE id=$1 AND case_id=$2',[input.claimId,input.caseId]);
+      if(!linked.rows[0]) throw new PreconditionFailedError('A solicitação não pertence ao caso informado.');
+    }
     const caseRes = await client.query<{
       id: string;
       state: string;
@@ -207,7 +215,7 @@ export async function openContestation(
       `SELECT id, lock_version FROM beneficiary_claims
        WHERE case_id = $1
          AND state IN ('IDENTITY_PENDING','IDENTITY_VERIFIED','GUARDIAN_REVIEW_PENDING','CHOICE_PENDING','READY_TO_EXECUTE')
-       FOR UPDATE`,
+       ORDER BY id FOR UPDATE`,
       [sc.id]
     );
     for (const cl of claimsToBlock.rows) {
@@ -269,7 +277,12 @@ export async function resolveContestation(
 
   const correlationId = input.correlationId ?? `corr-cnt-res-${randomUUID()}`;
 
+  if(!['DISMISS_AND_PROCEED','UPHOLD_AND_REJECT','REQUEST_MORE_EVIDENCE'].includes(input.decision)) throw new PreconditionFailedError('Decisão de contestação inválida.');
   return withTransaction(pool, async (client) => {
+    const parent=await client.query<{case_id:string}>('SELECT case_id FROM contestations WHERE id=$1',[input.contestationId]);
+    if(!parent.rows[0]) throw new EntityNotFoundError('Contestação não encontrada.');
+    await client.query('SELECT id FROM succession_cases WHERE id=$1 FOR UPDATE',[parent.rows[0].case_id]);
+    await assertCaseAccess(client,parent.rows[0].case_id,actor);
     const cntRes = await client.query<{
       id: string;
       case_id: string;
@@ -296,14 +309,22 @@ export async function resolveContestation(
         ? 'RESOLVED_DISMISSED'
         : input.decision === 'UPHOLD_AND_REJECT'
           ? 'RESOLVED_UPHELD'
-          : 'RESOLVED_NEEDS_EVIDENCE';
+          : 'OPEN';
 
-    const updatedRes = await client.query<{ resolved_at: Date }>(
+    if(input.decision==='DISMISS_AND_PROCEED'){
+      const request=await client.query<{requested_at:Date|null}>("SELECT MAX(occurred_at) AS requested_at FROM audit_events WHERE entity_id=$1 AND action='CONTESTATION_ADDITIONAL_DOCUMENTS_REQUESTED'",[cnt.id]);
+      const requestedAt=request.rows[0]?.requested_at;
+      if(requestedAt){
+        const additional=await client.query("SELECT id FROM evidences WHERE case_id=$1 AND evidence_kind='ADDITIONAL' AND validation_status='VALIDATED' AND integrity_status='VERIFIED' AND created_at>$2 LIMIT 1",[cnt.case_id,requestedAt]);
+        if(!additional.rows[0]) throw new PreconditionFailedError('Apresente e valide o documento complementar solicitado antes de liberar a contestação.');
+      }
+    }
+    const updatedRes = await client.query<{ resolved_at: Date|null }>(
       `UPDATE contestations
        SET status = $2,
            resolution_notes = $3,
            resolved_by_actor_id = $4,
-           resolved_at = NOW()
+           resolved_at = CASE WHEN $2='OPEN' THEN NULL ELSE NOW() END
        WHERE id = $1
        RETURNING resolved_at`,
       [cnt.id, nextCntStatus, input.resolutionNotes.trim(), actor.actorId]
@@ -315,7 +336,12 @@ export async function resolveContestation(
     );
     const sc = caseRes.rows[0]!;
 
-    if (sc.state === 'CONTESTED') {
+    const remaining = await client.query<{count:string}>("SELECT COUNT(*)::text AS count FROM contestations WHERE case_id=$1 AND status='OPEN'",[cnt.case_id]);
+    const canResume=Number(remaining.rows[0]?.count??'0')===0;
+    if(input.decision==='REQUEST_MORE_EVIDENCE'){
+      await recordAuditEvent(client,{caseId:cnt.case_id,actorId:actor.actorId,actorRole:actor.role,action:'CONTESTATION_ADDITIONAL_DOCUMENTS_REQUESTED',entityType:'contestations',entityId:cnt.id,correlationId,outcome:'BLOCKED',reasonCode:'REQUEST_DOCUMENTS',metadata:{reason:input.resolutionNotes.trim()}});
+    }
+    if (sc.state === 'CONTESTED' && (canResume || input.decision==='UPHOLD_AND_REJECT'||input.decision==='REQUEST_MORE_EVIDENCE')) {
       const cmd =
         input.decision === 'DISMISS_AND_PROCEED'
           ? 'RESOLVE_CONTESTATION_TO_COMPLIANCE'
@@ -336,13 +362,18 @@ export async function resolveContestation(
       });
     }
 
+    if(sc.state==='REQUEST_DOCUMENTS'&&(canResume||input.decision==='UPHOLD_AND_REJECT')){
+      await requestTransition(pool,{domain:'CASE',entityId:cnt.case_id,command:input.decision==='UPHOLD_AND_REJECT'?'REJECT_CASE':'RESUBMIT_CASE_DOCUMENTS',actorId:actor.actorId,actorRole:actor.role,correlationId,txClient:client,metadata:{contestationId:cnt.id,decision:input.decision}});
+    }
+
     const blockedClaims = await client.query<{ id: string; lock_version: number }>(
       `SELECT id, lock_version FROM beneficiary_claims
        WHERE case_id = $1 AND state = 'BLOCKED'
-       FOR UPDATE`,
+       ORDER BY id FOR UPDATE`,
       [cnt.case_id]
     );
     for (const cl of blockedClaims.rows) {
+      if(input.decision!=='UPHOLD_AND_REJECT' && (!canResume || input.decision==='REQUEST_MORE_EVIDENCE')) continue;
       await requestTransition(pool, {
         domain: 'CLAIM',
         entityId: cl.id,
@@ -369,7 +400,7 @@ export async function resolveContestation(
       resolutionNotes: input.resolutionNotes.trim(),
       resolvedByActorId: actor.actorId,
       openedAt: new Date(cnt.opened_at).toISOString(),
-      resolvedAt: new Date(updatedRes.rows[0]!.resolved_at).toISOString(),
+      resolvedAt: updatedRes.rows[0]!.resolved_at?new Date(updatedRes.rows[0]!.resolved_at).toISOString():null,
     };
   });
 }

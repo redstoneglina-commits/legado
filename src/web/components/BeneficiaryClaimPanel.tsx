@@ -1,120 +1,21 @@
 import { useState } from 'react';
-import { LinaHelperSlot } from './LinaHelperSlot.js';
-import { SectionCard } from './SectionCard.js';
-import { StatusBadge } from './StatusBadge.js';
-
-interface LookupResponse {
-  protocolCode: string;
-  status: string;
-  message: string;
-  nextSteps: string[];
-}
-
-export interface BeneficiaryClaimPanelProps {
-  sessionId: string;
-}
-
-export function BeneficiaryClaimPanel({ sessionId }: BeneficiaryClaimPanelProps) {
-  const [referenceCode, setReferenceCode] = useState<string>('');
-  const [submitting, setSubmitting] = useState<boolean>(false);
+import type { DemoSessionState } from '../api/demoClient.js';
+import { postAction } from '../api/workflowClient.js';
+import { CaseWorkspacePanel } from './CaseWorkspacePanel.js';
+import { ErrorState } from './FeedbackStates.js';
+import { Icon } from './Icon.js';
+interface LookupResponse { protocolCode: string; status: string; message: string; nextSteps: string[]; }
+export function BeneficiaryClaimPanel({ session }: { session: DemoSessionState }) {
+  const [referenceCode, setReferenceCode] = useState('');
+  const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<LookupResponse | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  async function submitLookup(requestAssistedService: boolean) {
-    setSubmitting(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetch('/api/claims/lookup', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-demo-session-id': sessionId,
-        },
-        body: JSON.stringify({
-          referenceCode: requestAssistedService ? undefined : referenceCode,
-          requestAssistedService,
-        }),
-      });
-      const data = (await res.json()) as LookupResponse & { message?: string };
-      if (!res.ok) {
-        throw new Error(data.message ?? 'Falha ao consultar possível benefício.');
-      }
-      setResult(data);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Erro ao registrar solicitação.'
-      );
-    } finally {
-      setSubmitting(false);
-    }
+  const [error, setError] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  async function lookup(assisted: boolean) {
+    setBusy(true); setError(null); setResult(null);
+    try { const res = await postAction<LookupResponse>(session.sessionId, '/api/claims/lookup', { referenceCode: assisted ? undefined : referenceCode, requestAssistedService: assisted }); setResult(res); setRevision(v => v+1); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível registrar sua consulta.'); }
+    finally { setBusy(false); }
   }
-
-  return (
-    <div className="registry-panel">
-      <LinaHelperSlot
-        pose="pensando"
-        title="Consultar possível benefício"
-        message="Se você recebeu um código de referência sintético e não sabia do investimento, informe-o abaixo. Por proteção, valores, titularidade e outros beneficiários não são exibidos antes da verificação de identidade."
-      />
-
-      <SectionCard
-        title="Consultar possível benefício"
-        description="Entrada neutra por código de referência fictício ou solicitação de atendimento assistido."
-        badge={<StatusBadge tone="info">Protegido antes da verificação</StatusBadge>}
-      >
-        <div className="registry-toolbar">
-          <label className="field-group" style={{ flex: 1 }}>
-            <span>Código de referência sintético (ex.: REF-OLIV-RAF-2026)</span>
-            <input
-              type="text"
-              value={referenceCode}
-              disabled={submitting}
-              onChange={(e) => setReferenceCode(e.target.value)}
-              placeholder="Informe o código recebido na notificação simulada"
-            />
-          </label>
-
-          <div className="demo-bar-buttons">
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={submitting}
-              onClick={() => void submitLookup(false)}
-            >
-              Consultar com código
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={submitting}
-              onClick={() => void submitLookup(true)}
-            >
-              Não possuo código (atendimento assistido)
-            </button>
-          </div>
-        </div>
-
-        {errorMsg ? (
-          <p className="demo-inline-error" role="alert" style={{ marginTop: '1rem' }}>
-            {errorMsg}
-          </p>
-        ) : null}
-
-        {result ? (
-          <div className="feedback-box" role="status" style={{ marginTop: '1rem' }}>
-            <p className="feedback-title">
-              Protocolo registrado: {result.protocolCode}
-            </p>
-            <p className="feedback-text">{result.message}</p>
-            <ul className="timeline-allocations">
-              {result.nextSteps.map((step) => (
-                <li key={step}>{step}</li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-      </SectionCard>
-    </div>
-  );
+  return <div className="stack-layout"><details className="lookup-disclosure"><summary><Icon name="claim"/><span><strong>Recebeu um código ou não sabia do investimento?</strong><small>Inicie uma consulta neutra ou solicite atendimento assistido.</small></span></summary><div className="lookup-content"><p>O primeiro contato não divulga valores, titulares ou outros beneficiários. Os dados são liberados conforme a conferência de identidade e as permissões do seu perfil.</p><form className="form-actions" onSubmit={e => { e.preventDefault(); void lookup(false); }}><label className="field-group"><span>Código de referência fictício</span><input required value={referenceCode} disabled={busy} onChange={e => setReferenceCode(e.target.value)} placeholder="Ex.: REF-OLIV-RAF-2026"/></label><button className="btn btn-primary" disabled={busy || !referenceCode.trim()}>Consultar código</button><button className="btn btn-secondary" type="button" disabled={busy} onClick={() => void lookup(true)}>Solicitar atendimento assistido</button></form>{error ? <ErrorState message={error}/> : null}{result ? <div className="notice notice-success" role="status"><strong>Protocolo {result.protocolCode}</strong><p>{result.message}</p><ul>{result.nextSteps.map(step => <li key={step}>{step}</li>)}</ul></div> : null}<p className="page-note">Atendimento e comunicação simulados. Nenhuma mensagem é enviada para fora da demonstração.</p></div></details><CaseWorkspacePanel key={revision} session={session} mode="claim"/></div>;
 }
-

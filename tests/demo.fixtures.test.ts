@@ -1,3 +1,4 @@
+import { safeTestDatabaseUrl, cleanTestDemoSchemas } from './testDatabase.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Pool } from 'pg';
@@ -13,20 +14,21 @@ import { seedDemoData } from '../src/demo/seedDemoData.js';
 
 loadEnvFile();
 
-const testConnStr = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+const testConnStr = safeTestDatabaseUrl();
 
-describe('Fixtures Sintéticas de Demonstração (Famílias Oliveira e Nascimento)', () => {
+describe('Fixtures Sintéticas de Demonstração (Famílias Oliveira e Nascimento)', { skip: !testConnStr }, () => {
   let pool: Pool;
 
   before(async () => {
-    assert.ok(testConnStr, 'TEST_DATABASE_URL ou DATABASE_URL deve estar definida');
+    assert.ok(testConnStr, 'TEST_DATABASE_URL deve apontar para um banco descartável separado');
     pool = createDbPool(testConnStr);
+    await cleanTestDemoSchemas(pool);
     await migrateDown(pool, undefined, 100);
     await migrateUp(pool);
   });
 
   after(async () => {
-    await pool.end();
+    await pool?.end();
   });
 
   it('valida integridade, soma = 100%, unicidade de IDs e ausência de dados reais', () => {

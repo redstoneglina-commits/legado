@@ -9,6 +9,8 @@ import type {
 } from '../db/types.js';
 import { recordAuditEvent } from '../audit/auditService.js';
 import { withTransaction } from '../db/client.js';
+import { loadRuleRegistry } from '../jurisdictions/storedRuleRegistry.js';
+import { workflowNow } from '../db/clock.js';
 import { evaluateJurisdictionRules } from '../jurisdictions/jurisdictionEngine.js';
 import {
   EntityNotFoundError,
@@ -120,12 +122,14 @@ export async function issueComplianceOpinion(
     );
   }
 
+  if(input.requestedOutcome && !['APPROVE','REJECT','REQUEST_DOCUMENTS'].includes(input.requestedOutcome)) throw new PreconditionFailedError('Resultado de parecer inválido.');
   const correlationId = input.correlationId ?? `corr-op-${randomUUID()}`;
 
   return withTransaction(pool, async (client) => {
     const caseRes = await client.query<{
       id: string;
       state: string;
+      contestation_deadline_at: Date|null;
       structure_jurisdiction_code: string;
       structure_rule_version: string;
       frozen_snapshot: FrozenRegistrySnapshot;
@@ -168,7 +172,7 @@ export async function issueComplianceOpinion(
       registryVersionNumber: sc.frozen_snapshot.versionNumber,
       intendedOption: input.intendedOption,
       intendedDestinationType: input.intendedDestinationType,
-    });
+    }, await loadRuleRegistry(client));
 
     if (engine.requiresHumanReview && actor.role !== 'ANALYST') {
       throw new PermissionDeniedError(
@@ -247,9 +251,16 @@ export async function issueComplianceOpinion(
       pendingItems.push('Modalidade ou destino de saída pretendido é proibido pela regra.');
     }
 
+    if(!sc.contestation_deadline_at || workflowNow().getTime()<new Date(sc.contestation_deadline_at).getTime()) pendingItems.push('Prazo de contestação ainda não encerrado.');
+    const eventCheck=await client.query("SELECT id FROM evidences WHERE case_id=$1 AND evidence_kind='EVENT' AND validation_status='VALIDATED' AND integrity_status='VERIFIED' LIMIT 1",[sc.id]);
+    if(!eventCheck.rows[0]) pendingItems.push('Evidência do evento ainda não validada.');
+    if(input.requestedOutcome==='REQUEST_DOCUMENTS') pendingItems.push(`Solicitação do analista: ${input.rationale.trim()}`);
+
     let finalOutcome: OpinionOutcome = input.requestedOutcome ?? 'APPROVE';
     if (input.requestedOutcome === 'REJECT') {
       finalOutcome = 'REJECT';
+    } else if (input.requestedOutcome === 'REQUEST_DOCUMENTS') {
+      finalOutcome = 'REQUEST_DOCUMENTS';
     } else if (pendingItems.length > 0 || !engine.ruleMapped) {
       finalOutcome = 'REQUEST_DOCUMENTS';
     } else {
@@ -257,7 +268,7 @@ export async function issueComplianceOpinion(
     }
 
     const humanLegalNote =
-      'No mundo real, a liberação formal dependeria de validação cartorial oficial, inventário/tributação e, quando aplicável, homologação judicial de guarda.';
+      'Regras didáticas de jurisdições fictícias. A validade jurídica, documentos oficiais e eventuais disputas exigem avaliação humana segundo a legislação aplicável; o protótipo não determina direitos sucessórios reais.';
 
     const opinionId = `op-${randomUUID().slice(0, 10)}`;
     const inserted = await client.query<{ created_at: Date }>(

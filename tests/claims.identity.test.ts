@@ -1,3 +1,4 @@
+import { safeTestDatabaseUrl, cleanTestDemoSchemas } from './testDatabase.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Pool } from 'pg';
@@ -26,16 +27,17 @@ import {
 
 loadEnvFile();
 
-const testConnStr = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+const testConnStr = safeTestDatabaseUrl();
 
-describe('Verificação Simulada de Identidade (Prompt 17)', () => {
+describe('Verificação Simulada de Identidade (Prompt 17)', { skip: !testConnStr }, () => {
   let pool: Pool;
   let claimId: string;
   let beneficiaryId: string;
 
   before(async () => {
-    assert.ok(testConnStr, 'TEST_DATABASE_URL ou DATABASE_URL deve estar definida');
+    assert.ok(testConnStr, 'TEST_DATABASE_URL deve apontar para um banco descartável separado');
     pool = createDbPool(testConnStr);
+    await cleanTestDemoSchemas(pool);
     await migrateDown(pool, undefined, 100);
     await migrateUp(pool);
     await seedDemoData(pool);
@@ -112,7 +114,7 @@ describe('Verificação Simulada de Identidade (Prompt 17)', () => {
   });
 
   after(async () => {
-    await pool.end();
+    await pool?.end();
   });
 
   it('rejeita documento ausente, autoconfirmação e operador sem permissão', async () => {
@@ -182,7 +184,7 @@ describe('Verificação Simulada de Identidade (Prompt 17)', () => {
       },
       { actorId: 'ana-demo-01', role: 'ANALYST' }
     );
-    assert.equal(verified.claimState, 'IDENTITY_VERIFIED');
+    assert.equal(verified.claimState, 'CHOICE_PENDING');
     assert.match(verified.ruleApprovalNote, /não aprova a regra de jurisdição/i);
   });
 });

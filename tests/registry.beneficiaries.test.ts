@@ -1,3 +1,4 @@
+import { safeTestDatabaseUrl, cleanTestDemoSchemas } from './testDatabase.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
@@ -17,12 +18,12 @@ import {
   RegistryValidationError,
   validateDistributionInput,
 } from '../src/registry/registryValidator.js';
-import { handleDemoRequest } from '../src/server/demoRouter.js';
-import { handleRegistryRequest } from '../src/server/registryRouter.js';
+import { handleApiRequest } from '../src/server/apiRouter.js';
+import { withDemoSessionScope } from '../src/demo/demoIsolation.js';
 
 loadEnvFile();
 
-const testConnStr = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+const testConnStr = safeTestDatabaseUrl();
 
 function sampleBeneficiary(
   suffix: string,
@@ -41,15 +42,16 @@ function sampleBeneficiary(
   };
 }
 
-describe('Cadastro e Edição de Beneficiários (Prompt 11)', () => {
+describe('Cadastro e Edição de Beneficiários (Prompt 11)', { skip: !testConnStr }, () => {
   let pool: Pool;
   let server: Server;
   let baseUrl: string;
   let preEventStructureId: string;
 
   before(async () => {
-    assert.ok(testConnStr, 'TEST_DATABASE_URL ou DATABASE_URL deve estar definida');
+    assert.ok(testConnStr, 'TEST_DATABASE_URL deve apontar para um banco descartável separado');
     pool = createDbPool(testConnStr);
+    await cleanTestDemoSchemas(pool);
     await migrateDown(pool, undefined, 100);
     await migrateUp(pool);
     await seedDemoData(pool);
@@ -66,12 +68,7 @@ describe('Cadastro e Edição de Beneficiários (Prompt 11)', () => {
     );
     preEventStructureId = created.structureId;
 
-    server = createServer(async (req, res) => {
-      if (await handleDemoRequest(pool, req, res)) return;
-      if (await handleRegistryRequest(pool, req, res)) return;
-      res.writeHead(404);
-      res.end();
-    });
+    server = createServer((req, res) => { void handleApiRequest(pool, req, res); });
 
     await new Promise<void>((resolve) => {
       server.listen(0, '127.0.0.1', () => resolve());
@@ -81,8 +78,8 @@ describe('Cadastro e Edição de Beneficiários (Prompt 11)', () => {
   });
 
   after(async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await pool.end();
+    await new Promise<void>((resolve) => server ? server.close(() => resolve()) : resolve());
+    await pool?.end();
   });
 
   it('rejeita soma 99%, soma 101%, duplicidade, percentual negativo e lista vazia no domínio', () => {
@@ -230,9 +227,11 @@ describe('Cadastro e Edição de Beneficiários (Prompt 11)', () => {
       scenarioId: 'familia-oliveira',
     });
 
+    const isolated = await withDemoSessionScope(pool, session.sessionId, scoped => createPreEventStructure(scoped, { holderId: 'hold-oliv-01', jurisdictionCode: 'LUMINA_A', totalCredits: 50000, investmentMonths: 6 }, { actorId: 'hold-oliv-01', role: 'HOLDER' }));
+
     // Tenta enviar 99% direto na API HTTP como Titular
     const badRes = await fetch(
-      `${baseUrl}/api/registry/structures/${preEventStructureId}/distribution`,
+      `${baseUrl}/api/registry/structures/${isolated.structureId}/distribution`,
       {
         method: 'PUT',
         headers: {
@@ -254,7 +253,7 @@ describe('Cadastro e Edição de Beneficiários (Prompt 11)', () => {
     await switchDemoActor(pool, session.sessionId, 'ben-oliv-bruno');
 
     const forbiddenRes = await fetch(
-      `${baseUrl}/api/registry/structures/${preEventStructureId}/distribution`,
+      `${baseUrl}/api/registry/structures/${isolated.structureId}/distribution`,
       {
         method: 'PUT',
         headers: {
@@ -269,8 +268,11 @@ describe('Cadastro e Edição de Beneficiários (Prompt 11)', () => {
     );
     assert.equal(forbiddenRes.status, 403);
 
+    const other = await fetch(`${baseUrl}/api/registry/structures/${isolated.structureId}`, { headers: { 'x-demo-session-id': session.sessionId } });
+    assert.ok([403, 404].includes(other.status), 'Um beneficiário não pode ler uma estrutura sem vínculo');
+
     const readRes = await fetch(
-      `${baseUrl}/api/registry/structures/${preEventStructureId}`,
+      `${baseUrl}/api/registry/structures/str-oliv-001`,
       {
         method: 'GET',
         headers: {

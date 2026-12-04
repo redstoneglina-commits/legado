@@ -1,3 +1,4 @@
+import { safeTestDatabaseUrl, cleanTestDemoSchemas } from './testDatabase.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Pool } from 'pg';
@@ -21,7 +22,7 @@ import {
 
 loadEnvFile();
 
-const testConnStr = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+const testConnStr = safeTestDatabaseUrl();
 
 describe('Serviço Central de Auditoria (Unitário)', () => {
   it('rejeita metadados com dados pessoais, documentos completos, biometria, dados bancários ou segredos', () => {
@@ -112,18 +113,19 @@ describe('Serviço Central de Auditoria (Unitário)', () => {
   });
 });
 
-describe('Serviço Central de Auditoria (Persistência PostgreSQL)', () => {
+describe('Serviço Central de Auditoria (Persistência PostgreSQL)', { skip: !testConnStr }, () => {
   let pool: Pool;
 
   before(async () => {
-    assert.ok(testConnStr, 'TEST_DATABASE_URL ou DATABASE_URL deve estar definida');
+    assert.ok(testConnStr, 'TEST_DATABASE_URL deve apontar para um banco descartável separado');
     pool = createDbPool(testConnStr);
+    await cleanTestDemoSchemas(pool);
     await migrateDown(pool, undefined, 100);
     await migrateUp(pool);
   });
 
   after(async () => {
-    await pool.end();
+    await pool?.end();
   });
 
   it('persiste evento completo, protege contra alteração e bloqueia leitura não autorizada', async () => {

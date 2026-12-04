@@ -1,3 +1,4 @@
+import { readJsonBody } from './http.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Pool } from 'pg';
 import { startClaimByReferenceCode } from '../claims/claimStartService.js';
@@ -19,8 +20,9 @@ import {
 import { executeSimulatedPortability } from '../executions/portabilityService.js';
 import { executeSimulatedRedemption } from '../executions/redemptionService.js';
 import type { DestinationType, PayoutOptionType } from '../db/types.js';
-import { getDemoSession } from '../demo/demoSessionService.js';
-import { TransitionError } from '../stateMachine/errors.js';
+import { getDemoSession, DemoModeDisabledError, DemoSessionNotFoundError } from '../demo/demoSessionService.js';
+import { assertClaimAccess } from '../cases/accessControl.js';
+import { TransitionError, PermissionDeniedError } from '../stateMachine/errors.js';
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, {
@@ -30,15 +32,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-  const text = Buffer.concat(chunks).toString('utf8').trim();
-  if (!text) return {};
-  return JSON.parse(text) as Record<string, unknown>;
-}
+
 
 export async function handleClaimsRequest(
   pool: Pool,
@@ -56,18 +50,11 @@ export async function handleClaimsRequest(
   try {
     const rawSession = req.headers['x-demo-session-id'];
     const sessionId = typeof rawSession === 'string' ? rawSession.trim() : '';
-    let actor = { actorId: 'public-demo-visitor', role: 'BENEFICIARY' as const };
-    if (sessionId) {
-      try {
-        const session = await getDemoSession(pool, sessionId);
-        actor = {
-          actorId: session.activeActor.actorId,
-          role: session.activeActor.role as 'BENEFICIARY',
-        };
-      } catch {
-        // Mantém visitante público neutro
-      }
-    }
+    if (!sessionId) throw new PermissionDeniedError('Entre na demonstração para continuar.');
+    const session = await getDemoSession(pool, sessionId);
+    const actor = { actorId: session.activeActor.actorId, role: session.activeActor.role };
+    const claimPath = path.match(/^\/api\/claims\/([^/]+)\//);
+    if (claimPath) await assertClaimAccess(pool, decodeURIComponent(claimPath[1]!), actor);
 
     if (method === 'POST' && path === '/api/claims/lookup') {
       const body = await readJsonBody(req);
@@ -164,7 +151,7 @@ export async function handleClaimsRequest(
     const optMatch = path.match(/^\/api\/claims\/([^/]+)\/options$/);
     if (method === 'GET' && optMatch) {
       const claimId = decodeURIComponent(optMatch[1]!);
-      const preview = await previewPayoutOptions(pool, claimId);
+      const preview = await previewPayoutOptions(pool, claimId, actor);
       sendJson(res, 200, preview);
       return true;
     }
@@ -225,7 +212,7 @@ export async function handleClaimsRequest(
     sendJson(res, 404, { error: 'NOT_FOUND', message: 'Rota de reivindicação não encontrada.' });
     return true;
   } catch (error) {
-    if (error instanceof TransitionError) {
+    if (error instanceof TransitionError || error instanceof DemoSessionNotFoundError || error instanceof DemoModeDisabledError) {
       sendJson(res, error.httpStatus, {
         error: error.code,
         message: error.message,

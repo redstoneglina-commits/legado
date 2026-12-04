@@ -1,9 +1,10 @@
 export type DemoScenarioId = 'familia-oliveira' | 'familia-nascimento';
+export type ActorRole = 'HOLDER' | 'BENEFICIARY' | 'TRUSTED_PERSON' | 'ADVISOR' | 'ANALYST' | 'GUARDIAN' | 'EXECUTOR' | 'AUDITOR' | 'SYSTEM';
 
 export interface DemoActorProfile {
   actorId: string;
   label: string;
-  role: string;
+  role: ActorRole;
   roleLabel: string;
   summary: string;
 }
@@ -27,6 +28,9 @@ export interface DemoSessionState {
   activeActor: DemoActorProfile;
   resetCount: number;
   updatedAt: string;
+  clockNow?: string;
+  clockOffsetHours?: number;
+  startingPoint?: 'registration' | 'case-study';
 }
 
 export interface DemoCatalogResponse {
@@ -141,15 +145,22 @@ export function switchScenario(
 
 export function resetScenario(
   sessionId: string,
-  scenarioId?: DemoScenarioId
+  scenarioId?: DemoScenarioId,
+  startingPoint: 'registration' | 'case-study' = 'case-study'
 ): Promise<DemoSessionState> {
   return requestDemoApi<DemoSessionState>(
     '/api/demo/reset',
     {
       method: 'POST',
-      body: JSON.stringify(scenarioId ? { scenarioId } : {}),
+      body: JSON.stringify({ scenarioId, startingPoint }),
     },
     sessionId
   );
+}
+
+export function advanceDemoClock(sessionId: string, hours: number): Promise<DemoSessionState> {
+  return requestDemoApi<DemoSessionState>('/api/demo/advance-clock', {
+    method: 'POST', body: JSON.stringify({ hours }),
+  }, sessionId);
 }
 

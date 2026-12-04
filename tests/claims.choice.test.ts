@@ -1,3 +1,4 @@
+import { safeTestDatabaseUrl, cleanTestDemoSchemas } from './testDatabase.js';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Pool } from 'pg';
@@ -15,31 +16,32 @@ import {
 
 loadEnvFile();
 
-const testConnStr = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+const testConnStr = safeTestDatabaseUrl();
 
-describe('Escolha entre Portabilidade e Resgate (Prompt 23)', () => {
+describe('Escolha entre Portabilidade e Resgate (Prompt 23)', { skip: !testConnStr }, () => {
   let pool: Pool;
 
   before(async () => {
-    assert.ok(testConnStr, 'TEST_DATABASE_URL ou DATABASE_URL deve estar definida');
+    assert.ok(testConnStr, 'TEST_DATABASE_URL deve apontar para um banco descartável separado');
     pool = createDbPool(testConnStr);
+    await cleanTestDemoSchemas(pool);
     await migrateDown(pool, undefined, 100);
     await migrateUp(pool);
     await seedDemoData(pool);
   });
 
   after(async () => {
-    await pool.end();
+    await pool?.end();
   });
 
   it('bloqueia opção em contestação e menor sem guardião', async () => {
-    const pedroPreview = await previewPayoutOptions(pool, 'claim-nasc-pedro');
+    const pedroPreview = await previewPayoutOptions(pool, 'claim-nasc-pedro', {actorId:'ben-nasc-pedro',role:'BENEFICIARY'});
     assert.equal(pedroPreview.eligible, false);
     assert.deepEqual(pedroPreview.allowedPortabilityDestinations, [
       'CUSTODIAL_LOCAL_SIMULATED',
     ]);
 
-    const juliaPreview = await previewPayoutOptions(pool, 'claim-oliv-julia');
+    const juliaPreview = await previewPayoutOptions(pool, 'claim-oliv-julia', {actorId:'ana-demo-01',role:'ANALYST'});
     assert.equal(juliaPreview.eligible, false);
     assert.deepEqual(juliaPreview.allowedPortabilityDestinations, [
       'CUSTODIAL_SUBACCOUNT_SIMULATED',

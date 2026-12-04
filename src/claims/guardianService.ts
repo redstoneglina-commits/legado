@@ -8,6 +8,7 @@ import {
   PermissionDeniedError,
   PreconditionFailedError,
 } from '../stateMachine/errors.js';
+import { assertClaimAccess, lockCaseForClaim } from '../cases/accessControl.js';
 import { requestTransition } from '../stateMachine/transitionService.js';
 
 export type GuardianReviewDecision = 'HUMAN_VERIFIED' | 'DIVERGENT' | 'REJECTED';
@@ -34,6 +35,7 @@ export async function submitGuardianRepresentation(
     );
   }
 
+  if(actor.role==='GUARDIAN' && actor.actorId!==input.guardianId) throw new PermissionDeniedError('O representante não pode enviar evidência em nome de outra pessoa.');
   const correlationId = input.correlationId ?? `corr-grd-${randomUUID()}`;
   const evidenceId = `evd-grd-${randomUUID().slice(0, 10)}`;
   const linkId = `grd-link-${randomUUID().slice(0, 10)}`;
@@ -43,6 +45,8 @@ export async function submitGuardianRepresentation(
     .slice(0, 16)}`;
 
   return withTransaction(pool, async (client) => {
+    await lockCaseForClaim(client,input.claimId);
+    if(actor.role==='GUARDIAN') await assertClaimAccess(client,input.claimId,actor);
     const claimRes = await client.query<{
       id: string;
       case_id: string;
@@ -100,7 +104,7 @@ export async function submitGuardianRepresentation(
         entityId: claim.id,
         command: 'ROUTE_MINOR_TO_GUARDIAN',
         actorId: actor.actorId,
-        actorRole: actor.role,
+        actorRole: 'SYSTEM',
         expectedLockVersion: claim.lock_version,
         correlationId,
         txClient: client,
@@ -147,9 +151,12 @@ export async function reviewGuardianRepresentation(
     );
   }
 
+  if(!['HUMAN_VERIFIED','DIVERGENT','REJECTED'].includes(input.decision)) throw new PreconditionFailedError('Decisão de representação inválida.');
   const correlationId = input.correlationId ?? `corr-grd-rev-${randomUUID()}`;
 
   return withTransaction(pool, async (client) => {
+    await lockCaseForClaim(client,input.claimId);
+    await assertClaimAccess(client,input.claimId,actor);
     const linkRes = await client.query<{
       id: string;
       case_id: string;
